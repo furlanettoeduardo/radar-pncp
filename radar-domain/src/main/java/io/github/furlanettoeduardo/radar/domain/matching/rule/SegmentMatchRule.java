@@ -55,7 +55,10 @@ public final class SegmentMatchRule implements ScoringRule {
     ProcurementSegment inferred = enrichment.get().segment();
     double confidence = enrichment.get().confidence().value();
 
-    if (served.contains(inferred)) {
+    // OTHER is the absence of a classification on both sides: the map does not know the company's
+    // division, or the model could not place the notice. Two unknowns are not evidence of fit, and
+    // ADR 0004 says an unmapped division leaves this rule silent.
+    if (inferred != ProcurementSegment.OTHER && served.contains(inferred)) {
       return new RuleOutcome.Contributed(
           confidence,
           "inferred segment %s is one the company serves, inferred with %.0f%% confidence"

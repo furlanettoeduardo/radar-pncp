@@ -91,8 +91,13 @@ class SegmentMatchRuleTest {
   }
 
   @Test
-  @DisplayName("a CNAE division the map does not cover falls back to OTHER rather than vanishing")
-  void unmappedDivisionsFallBackToOther() {
+  @DisplayName("OTHER is not a segment two parties can share: an unmapped CNAE stays silent")
+  void otherNeverMatchesOther() {
+    // ADR 0004: "A missing division falls back to OTHER and the rule stays silent, which costs a
+    // match." OTHER on the company side means "the map does not know this division", and on the
+    // procurement side "the model could not classify this". Two unknowns are not evidence of fit,
+    // and treating them as one would attach every company with an unmapped CNAE to every notice
+    // the model gave up on.
     ScoringSubject subject =
         ScoringSubject.enriched(
             aProcurement().build(),
@@ -100,6 +105,6 @@ class SegmentMatchRuleTest {
 
     RuleOutcome outcome = rule.evaluate(subject, aProfile().withCnaes("9900-8/00").build(), NOW);
 
-    assertThat(outcome).isInstanceOf(RuleOutcome.Contributed.class);
+    assertThat(outcome).isInstanceOf(RuleOutcome.Silent.class);
   }
 }
