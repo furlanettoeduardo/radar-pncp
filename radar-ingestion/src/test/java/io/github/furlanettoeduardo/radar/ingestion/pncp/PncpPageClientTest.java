@@ -170,6 +170,74 @@ class PncpPageClientTest {
   }
 
   @Test
+  @DisplayName("a 429 is a rate limit, which is transient: retried, never reported as a refusal")
+  void retriesARateLimit() {
+    PNCP.stubFor(
+        get(urlPathEqualTo(PUBLICATION_PATH))
+            .inScenario("throttled")
+            .whenScenarioStateIs(Scenario.STARTED)
+            .willReturn(aResponse().withStatus(429))
+            .willSetStateTo("allowed"));
+    PNCP.stubFor(
+        get(urlPathEqualTo(PUBLICATION_PATH))
+            .inScenario("throttled")
+            .whenScenarioStateIs("allowed")
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader("Content-Type", "application/json")
+                    .withBody(SampleFixtures.read("contratacoes-publicacao.json"))));
+
+    assertThat(clientWith(properties()).fetch(firstPage()).notices()).hasSize(3);
+    PNCP.verify(2, getRequestedFor(urlPathEqualTo(PUBLICATION_PATH)));
+  }
+
+  @Test
+  @DisplayName("a 408 is the server timing the request out: unavailable, not refused")
+  void aRequestTimeoutIsUnavailable() {
+    PNCP.stubFor(get(urlPathEqualTo(PUBLICATION_PATH)).willReturn(aResponse().withStatus(408)));
+
+    assertThatThrownBy(() -> clientWith(properties()).fetch(firstPage()))
+        .isInstanceOf(PncpUnavailableException.class)
+        .hasMessageContaining("408");
+  }
+
+  @Test
+  @DisplayName("a page without totalPaginas fails loudly instead of quietly becoming one page")
+  void aMissingPageCountIsMalformed() {
+    // Defaulting to one page would fetch page 1 of a 71 page day, complete the chunk, resolve its
+    // gap, and lose the other seventy pages with nothing anywhere saying so.
+    PNCP.stubFor(
+        get(urlPathEqualTo(PUBLICATION_PATH))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader("Content-Type", "application/json")
+                    .withBody(
+                        "{\"data\":[{\"numeroControlePNCP\":\"x\"}],\"totalRegistros\":700}")));
+
+    assertThatThrownBy(() -> clientWith(properties()).fetch(firstPage()))
+        .isInstanceOf(PncpMalformedResponseException.class)
+        .hasMessageContaining("totalPaginas");
+  }
+
+  @Test
+  @DisplayName("a page with notices but a page count below one is malformed too")
+  void aNonPositivePageCountWithDataIsMalformed() {
+    PNCP.stubFor(
+        get(urlPathEqualTo(PUBLICATION_PATH))
+            .willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader("Content-Type", "application/json")
+                    .withBody("{\"data\":[{\"numeroControlePNCP\":\"x\"}],\"totalPaginas\":0}")));
+
+    assertThatThrownBy(() -> clientWith(properties()).fetch(firstPage()))
+        .isInstanceOf(PncpMalformedResponseException.class)
+        .hasMessageContaining("totalPaginas");
+  }
+
+  @Test
   @DisplayName("a 400 carries the PNCP error message, which names the missing parameter")
   void surfacesTheApiErrorMessage() {
     PNCP.stubFor(
