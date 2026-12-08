@@ -6,12 +6,12 @@ enriches them with an LLM, and matches them against company profiles.
 Two Spring Boot services, one t3.micro, inside the AWS free tier. The constraint is the point:
 every dependency and every AWS service in this repository had to earn its place in 1 GB of RAM.
 
-> **Status: stage 06 complete, notices are matched to profiles.** Notices are discovered from
-> PNCP, published to SQS and stored in PostgreSQL without losing a day quietly. An hourly job asks
-> Claude which of fifteen segments each open notice belongs to, within a ceiling on calls, and an
-> hourly matching run scores every open notice against every company's search profile, keeping the
-> matches to show and the near misses a classification could still turn into matches. Those near
-> misses are what enrichment spends its calls on first. The HTTP API is next. See
+> **Status: stage 07 complete, the API serves matches.** Notices are discovered from PNCP, published
+> to SQS and stored in PostgreSQL without losing a day quietly. An hourly job asks Claude which of
+> fifteen segments each open notice belongs to, within a ceiling on calls, and an hourly matching
+> run scores every open notice against every company's search profile. Companies manage their
+> profiles and read their matches, with the reasons behind each score, through a REST API
+> authenticated with per-company keys ([docs/api.md](docs/api.md)). The AWS deployment is next. See
 > [docs/architecture.md](docs/architecture.md) for what is built and what is planned,
 > [docs/configuration.md](docs/configuration.md) for which of the numbers are evidence,
 > [docs/runbook.md](docs/runbook.md) for operating it, and [docs/adr](docs/adr) for why.
@@ -29,7 +29,7 @@ WireMock
 | `radar-domain` | Domain model and business rules. Zero framework, enforced by the build. | nothing |
 | `radar-shared` | Message contracts between the services. Records only. | nothing |
 | `radar-ingestion` | PNCP client, scheduler, SQS traffic, LLM enrichment. Port 8081. | domain, shared |
-| `radar-api` | REST and GraphQL, matching queries, auth. Owns the schema. Port 8080. | domain, shared |
+| `radar-api` | The REST API, matching, auth. Owns the schema. Port 8080. | domain, shared |
 
 Dependencies point inwards only. Adapters know the domain; the domain knows nobody. Two
 independent checks enforce it — `maven-enforcer-plugin` on the dependency tree and ArchUnit on
@@ -90,6 +90,7 @@ migrations.
 ## Documentation
 
 - [Architecture and current state](docs/architecture.md)
+- [HTTP API reference](docs/api.md)
 - [Configuration, and which of it is evidence](docs/configuration.md) — every tunable number,
   labelled evidenced, estimated or guessed
 - [Architecture decision records](docs/adr)

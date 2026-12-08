@@ -388,6 +388,13 @@ Notices times profiles evaluations, all in memory, and writes only for pairs tha
 At the measured SP intake the open window is a few thousand notices: with ten profiles, tens of
 thousands of evaluations an hour, which is milliseconds of CPU. The design limit is in the ADR.
 
+## HTTP API — `radar.admin-token`
+
+| Property | Value | Status | Why |
+| --- | --- | --- | --- |
+| `admin-token` | `${RADAR_ADMIN_TOKEN:}` | **Secret, blank by default** | The operator's token for registering companies and issuing keys. Blank means nobody can, which is the safe default. Compared in constant time. |
+| match page size | 1 to 100, default 20 | **Reasoned** | A profile has a few hundred matches at most; offset paging is not a cost at that size. |
+
 ## Memory, measured with the listener live
 
 The constraint is a t3.micro: 1 GB of RAM, two JVMs at `-Xmx256m`, and a stated ceiling of **400
@@ -456,6 +463,28 @@ and enrichment running against the stub. Eight readings 30 seconds apart, median
 | **Both JVMs** | **359.7 MiB** | **against a 400 MiB ceiling** |
 
 That is the highest reading yet, so it becomes the planning figure: **40 MiB of headroom, 10%**.
+
+### Stage 07: the HTTP API, and GraphQL measured out
+
+GraphQL was measured first, in the same radar-api image, idle, six readings each: **145.6 MiB
+without it, 172.1 MiB with `spring-boot-starter-graphql` and a one-field schema**. 26.5 MiB, two
+thirds of the headroom, so it was not added; see
+[ADR 0018](adr/0018-a-rest-api-with-api-keys-and-no-graphql.md).
+
+The REST API itself, measured with matching and enrichment running every minute and the match
+list requested every 30 seconds, eight readings, median:
+
+| Container | RSS |
+| --- | --- |
+| `radar-api` | **157.5 MiB** |
+| `radar-ingestion` | **194.0 MiB** |
+| **Both JVMs** | **351.5 MiB** |
+
+**One reading that does not fit, recorded rather than dropped.** On the first start of the whole
+stack, radar-ingestion read 225 to 229 MiB for four minutes, with the same image that measured 198
+MiB in stage 06 and 194 MiB after the container was recreated. Nothing in its logs explains it.
+Taken at face value it would put both JVMs near 385 MiB. Stage 08 measures on the real instance,
+where this has to be settled before the box is trusted.
 Stage 07 adds the HTTP API to `radar-api`, the lighter of the two. **Whatever is added next should
 be measured before it is merged, not after**, which is how the SDK was caught.
 
