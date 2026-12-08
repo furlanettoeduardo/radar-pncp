@@ -37,7 +37,7 @@ radar:
     # is how a backlog gets drained without also discovering more work. Tests that want neither
     # turn it off rather than arranging a queue they have no use for.
     enabled: ${RADAR_CONSUMER_ENABLED:true}
-    # SQS queue attributes, owned by stage 8's Terraform and mirrored here because the consumer has
+    # SQS queue attributes, owned by infra/terraform/queues.tf and mirrored here because the consumer has
     # to agree with them. The integration tests create their queue from these values.
     #
     # 30s: the work behind one message is a single database round trip, measured in milliseconds,

@@ -483,8 +483,8 @@ list requested every 30 seconds, eight readings, median:
 **One reading that does not fit, recorded rather than dropped.** On the first start of the whole
 stack, radar-ingestion read 225 to 229 MiB for four minutes, with the same image that measured 198
 MiB in stage 06 and 194 MiB after the container was recreated. Nothing in its logs explains it.
-Taken at face value it would put both JVMs near 385 MiB. Stage 08 measures on the real instance,
-where this has to be settled before the box is trusted.
+Taken at face value it would put both JVMs near 385 MiB. The first measurement on the real
+instance, after the first apply (infra/README.md), has to settle this before the box is trusted.
 Stage 07 adds the HTTP API to `radar-api`, the lighter of the two. **Whatever is added next should
 be measured before it is merged, not after**, which is how the SDK was caught.
 

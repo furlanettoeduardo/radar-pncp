@@ -1,0 +1,189 @@
+#!/bin/bash
+# First boot of the radar-pncp instance: Docker, the compose file, a unit that fetches the secrets
+# from SSM on every start and runs both services. Rendered by Terraform's templatefile, so a dollar
+# followed by a brace is a template variable here, never shell. The secrets are never in this file:
+# user data is readable by anyone who can describe the instance.
+set -euo pipefail
+
+dnf install -y docker iptables-nft
+systemctl enable --now docker
+
+# Compose as a CLI plugin, pinned and verified: Amazon Linux 2023 does not package it, and a binary
+# that drives the Docker socket is root on this host. The hash is the one the release publishes.
+mkdir -p /usr/local/lib/docker/cli-plugins
+curl -fsSL -o /tmp/docker-compose \
+  "https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-x86_64"
+echo "cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359  /tmp/docker-compose" \
+  | sha256sum -c -
+install -m 0755 /tmp/docker-compose /usr/local/lib/docker/cli-plugins/docker-compose
+rm -f /tmp/docker-compose
+
+mkdir -p /opt/radar
+chmod 0750 /opt/radar
+
+# The RDS certificate authorities for us-east-1, so the JDBC connection verifies the server it
+# talks to (sslmode=verify-full) instead of only encrypting.
+curl -fsSL -o /opt/radar/rds-ca.pem \
+  "https://truststore.pki.rds.amazonaws.com/us-east-1/us-east-1-bundle.pem"
+chmod 0644 /opt/radar/rds-ca.pem
+
+# Containers on the public-facing network (radar-api and Caddy) must not reach the instance
+# metadata service: the role's credentials read every secret, and an SSRF in the API would hand
+# them out. radar-ingestion, on its own network, keeps access: it reaches SQS with the role.
+cat > /opt/radar/block-metadata.sh <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+iptables -C DOCKER-USER -s 172.30.0.0/24 -d 169.254.169.254 -j DROP 2>/dev/null \
+  || iptables -I DOCKER-USER -s 172.30.0.0/24 -d 169.254.169.254 -j DROP
+SCRIPT
+chmod 0700 /opt/radar/block-metadata.sh
+
+# Fetched at every start rather than once, so a rotated secret takes effect with a restart. Each
+# service gets only its own: the operator token is radar-api's, the model key radar-ingestion's.
+# Each value is read into a variable first, so a failed read stops the script under set -e rather
+# than writing an empty secret, and the files are replaced whole.
+cat > /opt/radar/fetch-secrets.sh <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+umask 077
+get() { aws ssm get-parameter --region us-east-1 --with-decryption --name "$1" --query Parameter.Value --output text; }
+db_password=$(get /radar-pncp/db-password)
+admin_token=$(get /radar-pncp/admin-token)
+printf 'RADAR_DB_PASSWORD=%s\nRADAR_ADMIN_TOKEN=%s\n' "$db_password" "$admin_token" > /opt/radar/api.env.new
+printf 'RADAR_DB_PASSWORD=%s\n' "$db_password" > /opt/radar/ingestion.env.new
+%{ if enrichment_enabled ~}
+model_key=$(get /radar-pncp/anthropic-api-key)
+printf 'ANTHROPIC_API_KEY=%s\n' "$model_key" >> /opt/radar/ingestion.env.new
+%{ endif ~}
+mv /opt/radar/api.env.new /opt/radar/api.env
+mv /opt/radar/ingestion.env.new /opt/radar/ingestion.env
+SCRIPT
+chmod 0700 /opt/radar/fetch-secrets.sh
+
+cat > /opt/radar/docker-compose.yml <<'COMPOSE'
+# Production. PostgreSQL is RDS and SQS is real, so only the two JVMs (and Caddy, with a domain)
+# run here. Both bind to localhost: the API is reached through Caddy or an SSM port forward.
+name: radar-pncp
+
+services:
+  radar-api:
+    image: ${image_repository}/radar-api:${image_tag}
+    restart: unless-stopped
+    env_file: /opt/radar/api.env
+    networks: [front]
+    volumes:
+      - /opt/radar/rds-ca.pem:/certs/rds-ca.pem:ro
+    environment:
+      RADAR_DB_URL: jdbc:postgresql://${db_host}:5432/radar?sslmode=verify-full&sslrootcert=/certs/rds-ca.pem
+      RADAR_DB_USERNAME: radar
+      # Exit on an OutOfMemoryError and let Docker restart the service, rather than limp on with
+      # a heap that can no longer be trusted.
+      JAVA_TOOL_OPTIONS: -Xmx256m -XX:+ExitOnOutOfMemoryError
+    ports:
+      - "127.0.0.1:8080:8080"
+    mem_limit: 320m
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: us-east-1
+        awslogs-group: ${log_group}
+        awslogs-stream: radar-api
+
+  radar-ingestion:
+    image: ${image_repository}/radar-ingestion:${image_tag}
+    restart: unless-stopped
+    env_file: /opt/radar/ingestion.env
+    networks: [back]
+    volumes:
+      - /opt/radar/rds-ca.pem:/certs/rds-ca.pem:ro
+    depends_on:
+      # radar-api owns the schema and migrates it at startup.
+      radar-api:
+        condition: service_healthy
+    environment:
+      RADAR_DB_URL: jdbc:postgresql://${db_host}:5432/radar?sslmode=verify-full&sslrootcert=/certs/rds-ca.pem
+      RADAR_DB_USERNAME: radar
+      RADAR_PROCUREMENT_QUEUE: ${queue_name}
+      SPRING_CLOUD_AWS_REGION_STATIC: us-east-1
+      RADAR_ENRICHMENT_ENABLED: "${enrichment_enabled}"
+      RADAR_ENRICHMENT_CALLS_PER_DAY: "${enrichment_calls_per_day}"
+      RADAR_ENRICHMENT_MODEL: ${enrichment_model}
+      JAVA_TOOL_OPTIONS: -Xmx256m -XX:+ExitOnOutOfMemoryError
+    ports:
+      - "127.0.0.1:8081:8081"
+    mem_limit: 320m
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: us-east-1
+        awslogs-group: ${log_group}
+        awslogs-stream: radar-ingestion
+%{ if domain_name != "" ~}
+
+  caddy:
+    # Pinned by digest: a tag can be moved, a digest cannot.
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    networks: [front]
+    depends_on:
+      - radar-api
+    ports:
+      - "80:80"
+      - "443:443"
+    command: caddy reverse-proxy --from ${domain_name} --to radar-api:8080
+    volumes:
+      - caddy-data:/data
+    mem_limit: 64m
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: us-east-1
+        awslogs-group: ${log_group}
+        awslogs-stream: caddy
+
+volumes:
+  caddy-data:
+%{ endif ~}
+
+networks:
+  # Public facing: radar-api and Caddy. Its subnet is the one block-metadata.sh cuts off from the
+  # instance metadata service.
+  front:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  back:
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24
+COMPOSE
+
+cat > /etc/systemd/system/radar.service <<'UNIT'
+[Unit]
+Description=radar-pncp services
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/radar
+ExecStartPre=/opt/radar/block-metadata.sh
+ExecStartPre=/opt/radar/fetch-secrets.sh
+ExecStart=/usr/bin/docker compose up -d --remove-orphans
+ExecStop=/usr/bin/docker compose stop
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now radar.service

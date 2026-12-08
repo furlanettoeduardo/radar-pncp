@@ -1,6 +1,6 @@
 #!/bin/bash
-# Creates the queues radar-ingestion expects, with the same attributes stage 8's Terraform will
-# apply. Runs once, when LocalStack reports ready.
+# Creates the queues radar-ingestion expects, with the same attributes infra/terraform/queues.tf
+# applies in production. Runs once, when LocalStack reports ready.
 #
 # The attributes are not decoration: the consumer's transient-failure backoff is built on the
 # visibility timeout, and a local queue with a different one would behave differently from

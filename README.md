@@ -6,13 +6,14 @@ enriches them with an LLM, and matches them against company profiles.
 Two Spring Boot services, one t3.micro, inside the AWS free tier. The constraint is the point:
 every dependency and every AWS service in this repository had to earn its place in 1 GB of RAM.
 
-> **Status: stage 07 complete, the API serves matches.** Notices are discovered from PNCP, published
-> to SQS and stored in PostgreSQL without losing a day quietly. An hourly job asks Claude which of
-> fifteen segments each open notice belongs to, within a ceiling on calls, and an hourly matching
-> run scores every open notice against every company's search profile. Companies manage their
-> profiles and read their matches, with the reasons behind each score, through a REST API
-> authenticated with per-company keys ([docs/api.md](docs/api.md)). The AWS deployment is next. See
-> [docs/architecture.md](docs/architecture.md) for what is built and what is planned,
+> **Status: complete, ready to deploy.** Notices are discovered from PNCP, published to SQS and
+> stored in PostgreSQL without losing a day quietly. An hourly job asks Claude which of fifteen
+> segments each open notice belongs to, within a ceiling on calls, and an hourly matching run scores
+> every open notice against every company's search profile. Companies manage their profiles and read
+> their matches, with the reasons behind each score, through a REST API authenticated with
+> per-company keys ([docs/api.md](docs/api.md)). The AWS footprint is Terraform in
+> [infra/](infra/README.md), checked by CI on every push and not yet applied. See
+> [docs/architecture.md](docs/architecture.md) for what is built,
 > [docs/configuration.md](docs/configuration.md) for which of the numbers are evidence,
 > [docs/runbook.md](docs/runbook.md) for operating it, and [docs/adr](docs/adr) for why.
 
@@ -20,7 +21,7 @@ every dependency and every AWS service in this repository had to earn its place 
 
 Java 21 · Spring Boot 3.5 · PostgreSQL 16 · Flyway · Resilience4j · virtual threads and structured
 concurrency · Maven multi-module · Docker Compose · JUnit 5, AssertJ, ArchUnit, Testcontainers,
-WireMock
+WireMock · Terraform · GitHub Actions · AWS EC2, RDS, SQS, SSM, CloudWatch
 
 ## Modules
 
@@ -91,6 +92,7 @@ migrations.
 
 - [Architecture and current state](docs/architecture.md)
 - [HTTP API reference](docs/api.md)
+- [Infrastructure and deployment](infra/README.md)
 - [Configuration, and which of it is evidence](docs/configuration.md) — every tunable number,
   labelled evidenced, estimated or guessed
 - [Architecture decision records](docs/adr)
