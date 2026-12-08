@@ -7,9 +7,9 @@ import java.util.Optional;
 /**
  * Where discovered procurements are kept.
  *
- * <p>The other half of {@link ProcurementSource}. Both belong to the same flow, so both are ports:
- * having one as a port and the other as an adapter detail would put the whole ingestion decision
- * outside the domain, leaving the domain a spectator in its own use case.
+ * <p>A port because {@code ProcurementIngestion} depends on it: having it as an adapter detail
+ * would put the whole ingestion decision outside the domain, leaving the domain a spectator in its
+ * own use case.
  *
  * <p>Both writes are conditional, and <b>neither knows the rule.</b> They do not mention timestamps
  * and have no opinion about who should win; they promise only "write if nothing has changed since I

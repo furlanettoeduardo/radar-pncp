@@ -2,9 +2,6 @@ package io.github.furlanettoeduardo.radar.ingestion.pncp;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.github.furlanettoeduardo.radar.domain.common.BrazilianState;
-import io.github.furlanettoeduardo.radar.domain.port.ProcurementQuery;
-import io.github.furlanettoeduardo.radar.domain.port.ProcurementSource;
-import io.github.furlanettoeduardo.radar.domain.procurement.Procurement;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -17,22 +14,22 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * The PNCP side of {@link ProcurementSource}.
+ * Fetches one discovery chunk from PNCP: one publication date, one modality, one state.
  *
  * <p>Fetching happens in two phases, because the number of pages is only knowable after the first
- * response. Phase one asks for page one of every state and modality combination; phase two asks for
- * everything the {@code totalPaginas} of those answers revealed.
+ * response. Phase one asks for page one; phase two asks for everything its {@code totalPaginas}
+ * revealed.
  *
- * <p>Both phases check the fan out cap <em>before</em> submitting anything, so the cap never fires
- * with work in flight. That matters: an exception that leaves virtual threads running would be
- * worse than the truncation the cap exists to avoid.
+ * <p>The cap is checked <em>before</em> phase two submits anything, so it never fires with work in
+ * flight. That matters: an exception that leaves virtual threads running would be worse than the
+ * truncation the cap exists to avoid.
  *
- * <p>PNCP takes a single {@code uf}, so several states mean several requests, and a query covering
- * every state leaves the parameter off entirely. Modalities come from configuration rather than
- * from the query, because which modalities PNCP splits its catalogue into is a PNCP fact.
+ * <p>This used to answer a whole date range across states as well, behind a domain port of its own.
+ * Nothing in production asked that question once discovery became chunked, and a second pagination
+ * path that only tests exercised was a second copy free to drift from the one that runs.
  */
 @Component
-public final class PncpProcurementSource implements ProcurementSource, ProcurementFetcher {
+public final class PncpProcurementSource implements ProcurementFetcher {
 
   private static final Logger LOG = LoggerFactory.getLogger(PncpProcurementSource.class);
   private static final String REJECTED_COUNTER = "radar.pncp.notices.rejected";
@@ -53,38 +50,7 @@ public final class PncpProcurementSource implements ProcurementSource, Procureme
     this.mapper = Objects.requireNonNull(mapper, "a source needs a mapper");
     this.properties = Objects.requireNonNull(properties, "a source needs its properties");
     this.meters = Objects.requireNonNull(meters, "a source needs somewhere to count rejections");
-    this.fanOut =
-        new StructuredFanOut(properties.maxConcurrentRequests(), properties.operationDeadline());
-  }
-
-  @Override
-  public List<Procurement> find(ProcurementQuery query) {
-    return fetch(query).stream().map(FetchedProcurement::procurement).toList();
-  }
-
-  /**
-   * The richer view, for the ingestion pipeline: the raw payload and the change detector stay on
-   * this side of the port, because they are storage and scheduling concerns rather than domain
-   * data.
-   */
-  @Override
-  public List<FetchedProcurement> fetch(ProcurementQuery query) {
-    // One budget for the whole fetch, opened here and spent across both phases. Opening it inside
-    // each phase would bound a run at twice the configured deadline rather than at it.
-    StructuredFanOut.Budget budget = fanOut.startBudget();
-
-    List<PncpPageRequest> firstPages = firstPageOfEachCombination(query);
-    requireWithinCap(firstPages.size(), query);
-    List<PncpPage> opening = fanOut.runAll(firstPages, pageClient::fetch, budget);
-
-    List<PncpPageRequest> remaining = remainingPages(firstPages, opening);
-    requireWithinCap(firstPages.size() + remaining.size(), query);
-    List<PncpPage> rest = fanOut.runAll(remaining, pageClient::fetch, budget);
-
-    List<FetchedProcurement> fetched = new ArrayList<>();
-    opening.forEach(page -> map(page, fetched));
-    rest.forEach(page -> map(page, fetched));
-    return List.copyOf(fetched);
+    this.fanOut = new StructuredFanOut(properties.maxConcurrentRequests());
   }
 
   /**
@@ -129,53 +95,6 @@ public final class PncpProcurementSource implements ProcurementSource, Procureme
                   + "cap.")
               .formatted(
                   publicationDate, modalityCode, state, pages, properties.maxPagesPerChunk()));
-    }
-  }
-
-  private List<PncpPageRequest> firstPageOfEachCombination(ProcurementQuery query) {
-    List<Optional<BrazilianState>> states =
-        query.coversEveryState()
-            ? List.of(Optional.empty())
-            : query.states().stream().map(Optional::of).toList();
-
-    List<PncpPageRequest> requests = new ArrayList<>();
-    for (Optional<BrazilianState> state : states) {
-      for (int modality : properties.modalityCodes()) {
-        requests.add(
-            new PncpPageRequest(query.publishedFrom(), query.publishedTo(), state, modality, 1));
-      }
-    }
-    return List.copyOf(requests);
-  }
-
-  private static List<PncpPageRequest> remainingPages(
-      List<PncpPageRequest> firstPages, List<PncpPage> opening) {
-    List<PncpPageRequest> requests = new ArrayList<>();
-    for (int i = 0; i < firstPages.size(); i++) {
-      PncpPageRequest first = firstPages.get(i);
-      for (int page = 2; page <= opening.get(i).totalPages(); page++) {
-        requests.add(
-            new PncpPageRequest(
-                first.publishedFrom(),
-                first.publishedTo(),
-                first.state(),
-                first.modalityCode(),
-                page));
-      }
-    }
-    return List.copyOf(requests);
-  }
-
-  private void requireWithinCap(int pages, ProcurementQuery query) {
-    if (pages > properties.maxPagesPerChunk()) {
-      throw new PncpFanOutTooLargeException(
-          ("%s to %s would need %d pages, over the configured maximum of %d. "
-                  + "Narrow the date range rather than raising the cap.")
-              .formatted(
-                  query.publishedFrom(),
-                  query.publishedTo(),
-                  pages,
-                  properties.maxPagesPerChunk()));
     }
   }
 

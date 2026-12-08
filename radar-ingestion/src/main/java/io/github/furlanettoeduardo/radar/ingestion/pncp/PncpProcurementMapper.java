@@ -58,17 +58,20 @@ public final class PncpProcurementMapper {
             ? notice.get("numeroControlePNCP").asText()
             : MappingResult.Rejected.UNKNOWN_NOTICE;
     try {
-      BiddabilityAssessment biddability =
-          Biddability.assess(
-              optionalInstant(notice, "dataAberturaProposta"),
-              optionalInstant(notice, "dataEncerramentoProposta"));
-      if (biddability instanceof BiddabilityAssessment.NotBiddable notBiddable) {
-        return new MappingResult.NotBiddable(controlNumber, notBiddable.reason());
+      // An exhaustive switch over the sealed assessment, so a fourth outcome is a compile error
+      // here
+      // rather than a ClassCastException in production.
+      BiddabilityAssessment.Biddable window;
+      switch (Biddability.assess(
+          optionalInstant(notice, "dataAberturaProposta"),
+          optionalInstant(notice, "dataEncerramentoProposta"))) {
+        case BiddabilityAssessment.Biddable biddable -> window = biddable;
+        case BiddabilityAssessment.NotBiddable notBiddable -> {
+          return new MappingResult.NotBiddable(controlNumber, notBiddable.reason());
+        }
+        case BiddabilityAssessment.Malformed malformed ->
+            throw new FieldRejection("proposalWindow", malformed.reason());
       }
-      if (biddability instanceof BiddabilityAssessment.Malformed malformed) {
-        throw new FieldRejection("proposalWindow", malformed.reason());
-      }
-      BiddabilityAssessment.Biddable window = (BiddabilityAssessment.Biddable) biddability;
 
       Procurement procurement =
           new Procurement(
