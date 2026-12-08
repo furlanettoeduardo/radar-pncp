@@ -99,6 +99,43 @@ class DiscoveryBackfillScriptIT {
   }
 
   @Test
+  @DisplayName("asking again records when it was asked again, not only when it was first asked")
+  void runningItAgainRefreshesWhenItWasPlanned() {
+    LocalDate longAgo = LocalDate.of(2026, 5, 4);
+    runBackfillFor(longAgo, 6, BrazilianState.SP);
+    java.time.OffsetDateTime first = plannedAt();
+
+    runBackfillFor(longAgo, 6, BrazilianState.SP);
+
+    assertThat(plannedAt())
+        .as("the reset request is a new request; its age should not read as the old one's")
+        .isAfter(first);
+  }
+
+  @Test
+  @DisplayName("a backfill with a state the domain does not know is refused, not stored")
+  void aBackfillWithAnUnknownStateIsRefused() {
+    // Stored, a lowercase "sp" broke pending() for every cycle after it: a manual chunk stays
+    // pending until it succeeds, and this one could never even be read back.
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () ->
+                JdbcClient.create(dataSource)
+                    .sql(backfillScript)
+                    .param("publication_date", LocalDate.of(2026, 5, 4))
+                    .param("modality_code", 6)
+                    .param("state", "sp")
+                    .update())
+        .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+  }
+
+  private static java.time.OffsetDateTime plannedAt() {
+    return JdbcClient.create(dataSource)
+        .sql("SELECT planned_at FROM discovery_chunk")
+        .query(java.time.OffsetDateTime.class)
+        .single();
+  }
+
+  @Test
   @DisplayName("a backfilled chunk never becomes a coverage gap")
   void aBackfilledChunkIsNeverAGap() {
     runBackfillFor(LocalDate.of(2020, 1, 1), 6, BrazilianState.SP);

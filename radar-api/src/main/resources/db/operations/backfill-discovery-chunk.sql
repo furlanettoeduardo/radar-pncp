@@ -26,6 +26,8 @@ VALUES (
     :publication_date, :modality_code, :state, 'MANUAL', now(), 0)
 ON CONFLICT (cycle_date, publication_date, modality_code, state) DO UPDATE
 SET origin            = 'MANUAL',
+    -- Asked again is a new request; its age should read from now, not from the first time.
+    planned_at        = now(),
     completed_at      = NULL,
     pages_fetched     = NULL,
     notices_published = NULL,
