@@ -76,6 +76,22 @@ class BiddabilityTest {
   }
 
   @Test
+  @DisplayName("the type that says a window is good refuses one that closes before it opens")
+  void aBiddableWindowIsOrdered() {
+    org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+        .isThrownBy(() -> new BiddabilityAssessment.Biddable(CLOSES, OPENS));
+  }
+
+  @Test
+  @DisplayName("a not biddable or malformed outcome says why")
+  void outcomesCarryAReason() {
+    org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+        .isThrownBy(() -> new BiddabilityAssessment.NotBiddable(" "));
+    org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+        .isThrownBy(() -> new BiddabilityAssessment.Malformed(""));
+  }
+
+  @Test
   @DisplayName(
       "a window already closed is still biddable here: lateness is the deadline rule's job")
   void anAlreadyClosedWindowIsStillBiddable() {

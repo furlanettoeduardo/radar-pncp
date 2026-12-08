@@ -27,7 +27,8 @@ public record DeadlineHorizon(Duration comfortable, Duration viable, double floo
     if (viable.isNegative() || viable.isZero()) {
       throw new IllegalArgumentException("the viable horizon must be positive but was " + viable);
     }
-    if (floorStrength < 0.0 || floorStrength >= 1.0) {
+    // Written positively so that NaN, which fails every comparison, fails this one too.
+    if (!(floorStrength >= 0.0 && floorStrength < 1.0)) {
       throw new IllegalArgumentException(
           "the floor strength must be within [0,1) but was " + floorStrength);
     }

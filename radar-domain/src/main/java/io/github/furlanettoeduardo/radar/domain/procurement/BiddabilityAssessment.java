@@ -19,6 +19,13 @@ public sealed interface BiddabilityAssessment {
     public Biddable {
       Objects.requireNonNull(opensAt, "a biddable window must have an opening");
       Objects.requireNonNull(closesAt, "a biddable window must have a closing");
+      // The type that exists to say "this window is good" checks it too, rather than trusting
+      // every caller to have asked Biddability first.
+      if (closesAt.isBefore(opensAt)) {
+        throw new IllegalArgumentException(
+            "a biddable window cannot close before it opens: %s before %s"
+                .formatted(closesAt, opensAt));
+      }
     }
   }
 
@@ -26,7 +33,7 @@ public sealed interface BiddabilityAssessment {
   record NotBiddable(String reason) implements BiddabilityAssessment {
 
     public NotBiddable {
-      Objects.requireNonNull(reason, "a not biddable outcome must carry a reason");
+      requireReason(reason, "a not biddable outcome must carry a reason");
     }
   }
 
@@ -34,7 +41,14 @@ public sealed interface BiddabilityAssessment {
   record Malformed(String reason) implements BiddabilityAssessment {
 
     public Malformed {
-      Objects.requireNonNull(reason, "a malformed outcome must carry a reason");
+      requireReason(reason, "a malformed outcome must carry a reason");
+    }
+  }
+
+  private static void requireReason(String reason, String message) {
+    Objects.requireNonNull(reason, message);
+    if (reason.isBlank()) {
+      throw new IllegalArgumentException(message);
     }
   }
 }

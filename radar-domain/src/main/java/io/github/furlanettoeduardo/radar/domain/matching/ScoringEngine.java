@@ -33,6 +33,15 @@ public final class ScoringEngine {
     if (rules.isEmpty()) {
       throw new IllegalArgumentException("a scoring engine without rules cannot score anything");
     }
+    // Two rules sharing an id would both earn that id's weight, and points and coverage could pass
+    // one hundred. That would fail at evaluation time, inside a consumer, on valid data; here it
+    // fails at wiring time instead.
+    long distinctIds = rules.stream().map(ScoringRule::id).distinct().count();
+    if (distinctIds != rules.size()) {
+      throw new IllegalArgumentException(
+          "each rule id may be scored once, but the engine was given "
+              + rules.stream().map(ScoringRule::id).toList());
+    }
     this.rules = List.copyOf(rules);
   }
 

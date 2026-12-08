@@ -222,6 +222,19 @@ class ScoringEngineTest {
         anEnrichment().forSegment(ProcurementSegment.CIVIL_WORKS).confident(1.0).build());
   }
 
+  @Test
+  @DisplayName("an engine refuses two rules with one id, which would price one criterion twice")
+  void twoRulesWithOneIdAreRefused() {
+    // Both would earn the keyword weight, so points and coverage could pass one hundred and fail
+    // only at evaluation time, inside a consumer, on data that was perfectly valid.
+    org.assertj.core.api.Assertions.assertThatIllegalArgumentException()
+        .isThrownBy(
+            () ->
+                new ScoringEngine(
+                    List.of(new KeywordMatchRule(), new KeywordMatchRule()),
+                    WeightingScheme.standard()));
+  }
+
   private static SearchProfile perfectProfile() {
     return aProfile()
         .withKeywords("computador", "informatica")
