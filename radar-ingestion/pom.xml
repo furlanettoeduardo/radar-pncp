@@ -163,7 +163,7 @@
     -->
     <spring-cloud-aws.version>3.4.0</spring-cloud-aws.version>
     <resilience4j.version>2.4.0</resilience4j.version>
-    <shedlock.version>6.10.0</shedlock.version>
+    <shedlock.version>7.12.0</shedlock.version>
     <wiremock.version>3.13.2</wiremock.version>
     <!--
       Two floors, as in radar-api: the JDBC adapters and the SQS wiring are tested against real
