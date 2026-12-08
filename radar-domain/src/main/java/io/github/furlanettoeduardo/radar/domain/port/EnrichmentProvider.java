@@ -1,17 +1,24 @@
 package io.github.furlanettoeduardo.radar.domain.port;
 
-import io.github.furlanettoeduardo.radar.domain.enrichment.Enrichment;
-import io.github.furlanettoeduardo.radar.domain.procurement.Procurement;
-import java.util.Optional;
+import io.github.furlanettoeduardo.radar.domain.enrichment.EnrichmentOutcome;
 
 /**
- * Where an enrichment comes from.
+ * Where a classification comes from.
  *
- * <p>Returns an empty optional rather than throwing when no enrichment could be produced. A
- * language model being unavailable, rate limited or unsure is an expected outcome on this path, not
- * an exceptional one, and the scoring engine already has a not applicable branch for it.
+ * <p>Takes the object description rather than the procurement. The cache is keyed on that text and
+ * nothing else, so a provider that could read other fields could give two answers under one key,
+ * and the cache would keep whichever came first. See ADR 0007.
+ *
+ * <p>Never throws for an expected failure. A model being unavailable, rate limited or unwilling is
+ * part of the normal life of this path, and {@link EnrichmentOutcome} tells those apart.
  */
 public interface EnrichmentProvider {
 
-  Optional<Enrichment> enrich(Procurement procurement);
+  /**
+   * Which version of the question this provider asks. Raised whenever the prompt or the answer
+   * format changes, which invalidates every classification kept under the old one.
+   */
+  int promptVersion();
+
+  EnrichmentOutcome classify(String objectDescription);
 }
