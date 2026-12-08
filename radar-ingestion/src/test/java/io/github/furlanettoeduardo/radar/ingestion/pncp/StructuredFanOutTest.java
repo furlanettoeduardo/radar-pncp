@@ -26,7 +26,8 @@ class StructuredFanOutTest {
   void returnsResultsInInputOrder() {
     List<Integer> inputs = IntStream.rangeClosed(1, 20).boxed().toList();
 
-    List<String> results = fanOut(4).runAll(inputs, input -> "n" + input);
+    List<String> results =
+        fanOut(4).runAll(inputs, input -> "n" + input, within(Duration.ofSeconds(30)));
 
     assertThat(results).hasSize(20).startsWith("n1", "n2", "n3").endsWith("n20");
   }
@@ -34,7 +35,8 @@ class StructuredFanOutTest {
   @Test
   @DisplayName("an empty fan out does no work rather than opening a scope for nothing")
   void anEmptyFanOutDoesNothing() {
-    assertThat(fanOut(4).runAll(List.of(), input -> input)).isEmpty();
+    assertThat(fanOut(4).runAll(List.of(), input -> input, within(Duration.ofSeconds(30))))
+        .isEmpty();
   }
 
   /**
@@ -73,7 +75,8 @@ class StructuredFanOutTest {
               }
               inFlight.decrementAndGet();
               return input;
-            });
+            },
+            within(Duration.ofSeconds(30)));
 
     assertThat(latchTimeouts.get())
         .as("a cap below %d would never let %d jobs run together", cap, cap)
@@ -112,7 +115,8 @@ class StructuredFanOutTest {
                           } finally {
                             terminated.add(input);
                           }
-                        }))
+                        },
+                        within(Duration.ofSeconds(30))))
         .isInstanceOf(IllegalStateException.class)
         .hasMessageContaining("page 1 failed");
 
@@ -132,7 +136,8 @@ class StructuredFanOutTest {
                         List.of(1, 2, 3),
                         input -> {
                           throw new PncpUnavailableException("PNCP answered 503");
-                        }))
+                        },
+                        within(Duration.ofSeconds(30))))
         .isInstanceOf(PncpUnavailableException.class)
         .hasMessage("PNCP answered 503");
   }
@@ -145,7 +150,7 @@ class StructuredFanOutTest {
 
     assertThatThrownBy(
             () ->
-                new StructuredFanOut(8, Duration.ofMillis(200))
+                new StructuredFanOut(8)
                     .runAll(
                         IntStream.rangeClosed(1, 40).boxed().toList(),
                         input -> {
@@ -156,7 +161,8 @@ class StructuredFanOutTest {
                           } finally {
                             terminated.add(input);
                           }
-                        }))
+                        },
+                        within(Duration.ofMillis(200))))
         .isInstanceOf(FanOutTimedOutException.class)
         .hasMessageContaining("ran out of the operation budget")
         .hasMessageContaining("40 jobs");
@@ -191,7 +197,7 @@ class StructuredFanOutTest {
 
       assertThatThrownBy(
               () ->
-                  new StructuredFanOut(1, Duration.ofSeconds(30))
+                  new StructuredFanOut(1)
                       .runAll(
                           IntStream.rangeClosed(1, 20).boxed().toList(),
                           input -> {
@@ -202,7 +208,8 @@ class StructuredFanOutTest {
                             enteredWork.add(input);
                             sleep(Duration.ofMillis(100));
                             return input;
-                          }))
+                          },
+                          within(Duration.ofSeconds(30))))
           .isInstanceOf(PncpUnavailableException.class);
 
       assertThat(enteredWork)
@@ -214,7 +221,12 @@ class StructuredFanOutTest {
   }
 
   private static StructuredFanOut fanOut(int maxConcurrent) {
-    return new StructuredFanOut(maxConcurrent, Duration.ofSeconds(30));
+    return new StructuredFanOut(maxConcurrent);
+  }
+
+  /** A budget that expires {@code duration} from now, which is how every caller opens one. */
+  private static StructuredFanOut.Budget within(Duration duration) {
+    return new StructuredFanOut.Budget(java.time.Instant.now().plus(duration));
   }
 
   private static void sleep(Duration duration) {

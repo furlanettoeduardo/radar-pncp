@@ -3,6 +3,7 @@ package io.github.furlanettoeduardo.radar.ingestion.discovery;
 import io.github.furlanettoeduardo.radar.domain.common.BrazilianState;
 import io.github.furlanettoeduardo.radar.domain.procurement.Procurement;
 import io.github.furlanettoeduardo.radar.ingestion.pncp.ChunkFetch;
+import io.github.furlanettoeduardo.radar.ingestion.pncp.FanOutTimedOutException;
 import io.github.furlanettoeduardo.radar.ingestion.pncp.FetchedProcurement;
 import io.github.furlanettoeduardo.radar.ingestion.pncp.PncpProperties;
 import io.github.furlanettoeduardo.radar.ingestion.pncp.ProcurementFetcher;
@@ -136,9 +137,17 @@ public final class ProcurementDiscoveryJob {
     int discovered = 0;
     int published = 0;
     int abandoned = 0;
+    boolean interrupted = false;
 
     List<DiscoveryChunk> owed = chunks.pending(cycle.date());
     for (DiscoveryChunk chunk : owed) {
+      if (Thread.currentThread().isInterrupted()) {
+        // Shutting down. Every remaining chunk would fail the same way at once, each recorded as
+        // a PNCP failure; they stay pending instead, unattempted, for the next run.
+        interrupted = true;
+        abandoned++;
+        continue;
+      }
       Instant now = clock.instant();
       if (!now.isBefore(runDeadline)) {
         // Not a failure, and deliberately not recorded as one. The chunk was never attempted, so
@@ -151,7 +160,13 @@ public final class ProcurementDiscoveryJob {
       published += result.published();
     }
 
-    if (abandoned > 0) {
+    if (interrupted) {
+      LOG.warn(
+          "discovery run for {} was interrupted with {} chunks still owed; they stay pending for "
+              + "the next attempt",
+          cycle.date(),
+          abandoned);
+    } else if (abandoned > 0) {
       LOG.warn(
           "discovery run for {} spent its {} budget with {} chunks still owed; they stay pending "
               + "for the next attempt",
@@ -173,28 +188,85 @@ public final class ProcurementDiscoveryJob {
     static final ChunkResult NOTHING = new ChunkResult(0, 0);
   }
 
+  /**
+   * Fetches and publishes one chunk, then records that it is done.
+   *
+   * <p>Two halves with different owners. Fetching and publishing are the chunk's work, and a
+   * failure there is the chunk's failure. The bookkeeping after it is the database's: by then every
+   * message is on the queue, and a failure to write that down must not be recorded against a chunk
+   * that succeeded, nor counted as PNCP failing.
+   */
   private ChunkResult workOne(DiscoveryChunk chunk, Instant now, Instant runDeadline) {
-    chunks.recordAttempt(chunk, now);
+    chunks.recordAttempt(chunk);
+    ChunkFetch fetched;
+    int published = 0;
     try {
-      ChunkFetch fetched =
+      fetched =
           fetcher.fetchChunk(
               chunk.publicationDate(), chunk.modalityCode(), chunk.state(), runDeadline);
-
-      int published = 0;
       for (FetchedProcurement procurement : fetched.procurements()) {
         publisher.publish(messageFor(procurement));
         published++;
       }
-
-      // Everything is on the queue. Only now does this chunk count as done.
-      chunks.complete(chunk, now, fetched.pagesFetched(), published);
-      if (chunk.wouldCover()) {
-        chunks.resolveGap(chunk.publicationDate(), chunk.modalityCode(), chunk.state(), now);
-      }
-      return new ChunkResult(fetched.procurements().size(), published);
-
     } catch (RuntimeException failure) {
-      chunks.recordFailure(chunk, now, failure.toString());
+      recordFailure(chunk, now, failure);
+      return ChunkResult.NOTHING;
+    }
+
+    // Everything is on the queue. Only now does this chunk count as done.
+    settle(chunk, now, fetched.pagesFetched(), published);
+    return new ChunkResult(fetched.procurements().size(), published);
+  }
+
+  private void settle(DiscoveryChunk chunk, Instant now, int pagesFetched, int published) {
+    try {
+      if (!chunks.complete(chunk, now, pagesFetched, published)) {
+        // The write is conditional, and another run won it. Its outcome stands, gap and all.
+        LOG.info(
+            "discovery chunk {} was already completed by another run; its outcome stands",
+            chunk.describe());
+        return;
+      }
+    } catch (RuntimeException unrecorded) {
+      LOG.error(
+          "discovery chunk {} published {} messages but could not be recorded as complete; it "
+              + "stays pending and will be republished, which the consumer absorbs",
+          chunk.describe(),
+          published,
+          unrecorded);
+      return;
+    }
+    if (!chunk.wouldCover()) {
+      return;
+    }
+    try {
+      chunks.resolveGap(chunk.publicationDate(), chunk.modalityCode(), chunk.state(), now);
+    } catch (RuntimeException unresolved) {
+      // The date IS covered; only the record of its gap is stale. Nothing will retry this, since
+      // the chunk is complete, so it is said loudly enough for the runbook's open-gaps check.
+      LOG.error(
+          "discovery chunk {} covered its date, but its coverage gap could not be marked "
+              + "resolved; resolve it by hand",
+          chunk.describe(),
+          unresolved);
+    }
+  }
+
+  private void recordFailure(DiscoveryChunk chunk, Instant now, RuntimeException failure) {
+    if (Thread.currentThread().isInterrupted()) {
+      // A shutdown, surfacing through the fetch. Not PNCP's failure, and not this chunk's.
+      LOG.info("discovery chunk {} was interrupted; it stays pending", chunk.describe());
+      return;
+    }
+    if (failure instanceof FanOutTimedOutException) {
+      // The run's budget, spent part way through this chunk. Like a chunk never reached, it is a
+      // budget rather than an outage, so it is not counted against PNCP.
+      LOG.warn(
+          "discovery chunk {} ran out of the run's budget part way through; it stays pending",
+          chunk.describe());
+    } else {
+      // Counted and logged before the failure is written down, so that a database which has
+      // gone away as well cannot take the original failure with it.
       meters
           .counter(
               FAILED_COUNTER,
@@ -210,11 +282,18 @@ public final class ProcurementDiscoveryJob {
             "manual backfill chunk {} failed on attempt {}: {}",
             chunk.describe(),
             chunk.attempts() + 1,
-            failure.getMessage());
+            failure.toString());
       } else {
-        LOG.warn("discovery chunk {} failed: {}", chunk.describe(), failure.getMessage());
+        LOG.warn("discovery chunk {} failed: {}", chunk.describe(), failure.toString());
       }
-      return ChunkResult.NOTHING;
+    }
+    try {
+      chunks.recordFailure(chunk, now, failure.toString());
+    } catch (RuntimeException unrecorded) {
+      LOG.error(
+          "could not record the failure of discovery chunk {}; carrying on with the run",
+          chunk.describe(),
+          unrecorded);
     }
   }
 

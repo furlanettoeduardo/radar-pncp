@@ -18,7 +18,8 @@ public sealed interface RuleOutcome {
   record Contributed(double strength, String reason) implements RuleOutcome {
 
     public Contributed {
-      if (strength < 0.0 || strength > 1.0) {
+      // Written positively so that NaN, which fails every comparison, fails this one too.
+      if (!(strength >= 0.0 && strength <= 1.0)) {
         throw new IllegalArgumentException("strength must be within [0,1] but was " + strength);
       }
       requireReason(reason);

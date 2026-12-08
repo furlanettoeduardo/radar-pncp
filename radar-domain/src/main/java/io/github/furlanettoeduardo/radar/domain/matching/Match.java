@@ -34,6 +34,18 @@ public record Match(
     if (reasons.isEmpty()) {
       throw new IllegalArgumentException("a match without reasons is not explainable");
     }
+    // The identity is the pair, so that scoring the same pair again is an upsert and never a second
+    // row. MatchId says so; this is where it stops being only a promise.
+    MatchId derived = MatchId.of(procurement, profile);
+    if (!id.equals(derived)) {
+      throw new IllegalArgumentException(
+          "a match's id is derived from its procurement and profile: expected %s but was %s"
+              .formatted(derived, id));
+    }
+    long distinctRules = reasons.stream().map(MatchReason::rule).distinct().count();
+    if (distinctRules != reasons.size()) {
+      throw new IllegalArgumentException("each rule speaks once in a breakdown: " + reasons);
+    }
     reasons = List.copyOf(reasons);
   }
 

@@ -143,6 +143,16 @@ public final class PncpPageClient {
                   })
               .retrieve()
               .onStatus(
+                  PncpPageClient::isTransientClientError,
+                  (ignored, throttled) -> {
+                    // 429 and 408 are 4xx by number and transient by meaning: the server is asking
+                    // us to slow down or ran out of patience, and asking again later is the answer.
+                    throw new PncpUnavailableException(
+                        "PNCP answered %d: %s"
+                            .formatted(
+                                throttled.getStatusCode().value(), quote(throttled.getBody())));
+                  })
+              .onStatus(
                   HttpStatusCode::is4xxClientError,
                   (ignored, refused) -> {
                     throw new PncpRequestRejectedException(
@@ -189,8 +199,32 @@ public final class PncpPageClient {
     return new PncpPage(
         notices,
         envelope.path("totalRegistros").asInt(notices.size()),
-        envelope.path("totalPaginas").asInt(1),
+        totalPages(envelope, notices, body),
         envelope.path("numeroPagina").asInt(requestedPage));
+  }
+
+  /**
+   * The page count, which decides how many more pages a chunk asks for.
+   *
+   * <p>Required whenever the page carries notices. A lenient default of one page was the one field
+   * in this adapter read without validation, and it fails in the worst direction: page one of a 71
+   * page day is fetched, the chunk completes, its gap is resolved, and seventy pages are lost with
+   * nothing saying so. Every recorded sample carries it; its absence is a contract change.
+   */
+  private static int totalPages(JsonNode envelope, List<JsonNode> notices, String body) {
+    JsonNode totalPages = envelope.get("totalPaginas");
+    if (notices.isEmpty()) {
+      return totalPages != null && totalPages.isInt() ? totalPages.intValue() : 1;
+    }
+    if (totalPages == null || !totalPages.isInt() || totalPages.intValue() < 1) {
+      throw new PncpMalformedResponseException(
+          "PNCP answered a page of notices without a usable totalPaginas: " + quote(body));
+    }
+    return totalPages.intValue();
+  }
+
+  private static boolean isTransientClientError(HttpStatusCode status) {
+    return status.value() == 408 || status.value() == 429;
   }
 
   private static String quote(String body) {

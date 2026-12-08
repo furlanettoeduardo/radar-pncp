@@ -55,13 +55,9 @@
       ShedLock 6.x, not 7.x: the 7 line targets Spring 7 and this project is pinned to Boot 3.5.
       Used programmatically through LockingTaskExecutor rather than through @SchedulerLock, so
       lockAtMostFor can be derived from the run deadline instead of being a second literal that
-      somebody has to remember to keep larger than the first.
+      somebody has to remember to keep larger than the first. That is also why shedlock-spring is
+      absent: it carries only the annotation and its AOP, and the JDBC provider brings the core.
     -->
-    <dependency>
-      <groupId>net.javacrumbs.shedlock</groupId>
-      <artifactId>shedlock-spring</artifactId>
-      <version>${shedlock.version}</version>
-    </dependency>
     <dependency>
       <groupId>net.javacrumbs.shedlock</groupId>
       <artifactId>shedlock-provider-jdbc-template</artifactId>
@@ -197,14 +193,15 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
-          <argLine>--enable-preview</argLine>
+          <!-- @{argLine} carries the coverage agent; replacing it would turn coverage off here. -->
+          <argLine>@{argLine} --enable-preview</argLine>
         </configuration>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-failsafe-plugin</artifactId>
         <configuration>
-          <argLine>--enable-preview</argLine>
+          <argLine>@{argLine} --enable-preview</argLine>
         </configuration>
       </plugin>
 

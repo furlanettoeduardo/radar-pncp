@@ -60,7 +60,7 @@ public final class ProcurementIngestion {
 
       if (existing.isEmpty()) {
         if (repository.insertIfAbsent(incoming)) {
-          return new IngestionOutcome.Stored(incoming);
+          return new IngestionOutcome.Inserted(incoming);
         }
         // Somebody inserted between our read and our write. Decide again against what they wrote.
         continue;
@@ -75,7 +75,7 @@ public final class ProcurementIngestion {
             stored.sourceUpdatedAt().orElseThrow(), incoming.sourceUpdatedAt().orElseThrow());
       }
       if (repository.replaceIfUnchanged(incoming, stored.sourcePayloadHash())) {
-        return new IngestionOutcome.Stored(incoming);
+        return new IngestionOutcome.Replaced(incoming);
       }
       // The row moved under us. Our decision was about a state that no longer exists.
     }

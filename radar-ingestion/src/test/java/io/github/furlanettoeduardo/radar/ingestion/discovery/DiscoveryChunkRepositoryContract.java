@@ -129,8 +129,8 @@ public abstract class DiscoveryChunkRepositoryContract {
     DiscoveryChunk chunk = chunk(24, 23, 6);
     repository.planIfAbsent(chunk, NOW);
 
-    repository.recordAttempt(chunk, NOW);
-    repository.recordAttempt(chunk, NOW);
+    repository.recordAttempt(chunk);
+    repository.recordAttempt(chunk);
 
     assertThat(repository.pending(day(24)))
         .singleElement()
@@ -265,5 +265,17 @@ public abstract class DiscoveryChunkRepositoryContract {
         .as("what it lost while it was configured stays visible: removal is not a way to hide it")
         .extracting(CoverageGap::modalityCode)
         .contains(8);
+  }
+
+  @Test
+  @DisplayName("detection over an empty scope finds nothing rather than failing")
+  void anEmptyScopeFindsNothing() {
+    // An empty IN () is a syntax error in PostgreSQL. Nothing configured means nothing to answer
+    // for, which is a result, not a failure.
+    DiscoveryChunkRepository repository = repository();
+    planAndComplete(repository, chunk(15, 14, 6));
+
+    assertThat(repository.detectGaps(day(18), List.of(), java.util.Set.of(SP), NOW)).isEmpty();
+    assertThat(repository.detectGaps(day(18), List.of(6), java.util.Set.of(), NOW)).isEmpty();
   }
 }

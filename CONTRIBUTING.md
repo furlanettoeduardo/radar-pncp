@@ -84,7 +84,10 @@ anything that:
 ## Definition of done for a stage
 
 - [ ] Tests written first, and they fail before the implementation exists.
-- [ ] `mvn -q clean verify` green.
+- [ ] `mvn -q clean verify` green. It includes `jacoco:check`, which fails the build when a module's
+      line or branch coverage drops below its floor (80% by default; the domain holds 95% of
+      lines). Floors are raised as coverage grows, never lowered to make a build pass. Each
+      module's report is in `target/site/jacoco/index.html`.
 - [ ] `mvn -q verify -Pintegration` green.
 - [ ] `mvn spotless:apply` produces no changes.
 - [ ] `docs/architecture.md` updated: boxes moved from planned to built, table refreshed.

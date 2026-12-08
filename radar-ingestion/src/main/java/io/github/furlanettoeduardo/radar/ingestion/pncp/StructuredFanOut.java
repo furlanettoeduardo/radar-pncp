@@ -1,6 +1,5 @@
 package io.github.furlanettoeduardo.radar.ingestion.pncp;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -54,20 +53,13 @@ import java.util.function.Function;
 public final class StructuredFanOut {
 
   private final int maxConcurrent;
-  private final Duration deadline;
 
-  public StructuredFanOut(int maxConcurrent, Duration deadline) {
+  public StructuredFanOut(int maxConcurrent) {
     if (maxConcurrent < 1) {
       throw new IllegalArgumentException(
           "at least one job must be allowed to run but was " + maxConcurrent);
     }
-    Objects.requireNonNull(deadline, "a fan out must have a whole operation deadline");
-    if (deadline.isNegative() || deadline.isZero()) {
-      throw new IllegalArgumentException(
-          "the fan out deadline must be positive but was " + deadline);
-    }
     this.maxConcurrent = maxConcurrent;
-    this.deadline = deadline;
   }
 
   private static void abandonIfUpstreamIsDown(AtomicReference<RuntimeException> firstFailure) {
@@ -89,19 +81,6 @@ public final class StructuredFanOut {
     public Budget {
       Objects.requireNonNull(expiresAt, "a budget must expire at some point");
     }
-  }
-
-  /** Opens a budget of the configured deadline, starting now. Once per operation, not per phase. */
-  public Budget startBudget() {
-    return new Budget(Instant.now().plus(deadline));
-  }
-
-  /**
-   * Convenience for an operation that is a single fan out, which is its own whole operation. An
-   * operation with more than one phase must open a {@link Budget} once and pass it to each phase.
-   */
-  public <T, R> List<R> runAll(List<T> inputs, Function<T, R> job) {
-    return runAll(inputs, job, startBudget());
   }
 
   public <T, R> List<R> runAll(List<T> inputs, Function<T, R> job, Budget budget) {
@@ -160,8 +139,8 @@ public final class StructuredFanOut {
       // Closing the scope on the way out interrupts every unfinished subtask and waits for it, so
       // this propagates with nothing still running, exactly as a job failure does.
       throw new FanOutTimedOutException(
-          "the fan out of %d jobs ran out of the operation budget of %s"
-              .formatted(inputs.size(), deadline));
+          "the fan out of %d jobs ran out of the operation budget, which expired at %s"
+              .formatted(inputs.size(), budget.expiresAt()));
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("interrupted while fanning out", interrupted);

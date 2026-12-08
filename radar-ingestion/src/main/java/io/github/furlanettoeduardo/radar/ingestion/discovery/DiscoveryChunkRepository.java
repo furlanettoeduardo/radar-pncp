@@ -37,7 +37,7 @@ public interface DiscoveryChunkRepository {
    */
   List<DiscoveryChunk> pending(LocalDate cycleDate);
 
-  void recordAttempt(DiscoveryChunk chunk, Instant now);
+  void recordAttempt(DiscoveryChunk chunk);
 
   /**
    * @return true if this call completed the chunk, false if it was already complete.

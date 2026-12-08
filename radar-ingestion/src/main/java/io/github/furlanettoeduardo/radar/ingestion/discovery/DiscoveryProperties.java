@@ -17,8 +17,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * 160 extra page requests per run, which is 100 percent overhead on the minimum. The arithmetic,
  * and why it is still worth paying, is in {@code docs/configuration.md}.
  *
- * <p>An empty {@code states} means every state, which is what {@code ProcurementQuery} already
- * expresses and what PNCP accepts as an omitted {@code uf}.
+ * <p>An empty {@code states} would mean every state, which is what PNCP accepts as an omitted
+ * {@code uf}. The job refuses it: national scope is a design limit, see ADR 0010.
  */
 @ConfigurationProperties(prefix = "radar.discovery")
 public record DiscoveryProperties(int lookbackDays, Set<BrazilianState> states) {

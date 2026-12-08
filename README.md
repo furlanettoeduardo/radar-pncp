@@ -92,6 +92,8 @@ migrations.
 - [Contributing](CONTRIBUTING.md) — branches, commits, TDD, definition of done
 - [How matching works](docs/adr/0005-scoring-weights-disqualification-and-time.md) — weights, disqualification and time
 - [PNCP API samples](docs/samples) — recorded responses the client is written against
+- [Code quality pass, December 2026](docs/code-quality-pass-2026-12.md) — what a whole-codebase
+  review found and fixed between stages 04 and 05, and what it deliberately left alone
 
 ## License
 

@@ -14,14 +14,12 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import io.github.furlanettoeduardo.radar.domain.common.BrazilianState;
-import io.github.furlanettoeduardo.radar.domain.port.ProcurementQuery;
-import io.github.furlanettoeduardo.radar.domain.procurement.Procurement;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -29,9 +27,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 class PncpProcurementSourceTest {
 
   private static final String PUBLICATION_PATH = "/v1/contratacoes/publicacao";
-  private static final ProcurementQuery ONE_WEEK_IN_SP =
-      new ProcurementQuery(
-          LocalDate.of(2026, 9, 15), LocalDate.of(2026, 9, 21), Set.of(BrazilianState.SP));
+  private static final LocalDate DAY = LocalDate.of(2026, 9, 15);
 
   @RegisterExtension
   static final WireMockExtension PNCP =
@@ -55,6 +51,13 @@ class PncpProcurementSourceTest {
         new PncpPageClient(properties), new PncpProcurementMapper(), properties, meters);
   }
 
+  /** One chunk: one day, one modality, one state, with a generous deadline of its own. */
+  private static List<FetchedProcurement> fetchDay(PncpProcurementSource source) {
+    return source
+        .fetchChunk(DAY, 6, BrazilianState.SP, Instant.now().plus(Duration.ofSeconds(30)))
+        .procurements();
+  }
+
   @Test
   @DisplayName("follows the page count PNCP reports and returns every notice across the pages")
   void followsPaginationAcrossPages() {
@@ -62,7 +65,7 @@ class PncpProcurementSourceTest {
     stubPage(2, 3, recordedNotices());
     stubPage(3, 3, recordedNotices());
 
-    List<Procurement> found = sourceWith(500).find(ONE_WEEK_IN_SP);
+    List<FetchedProcurement> found = fetchDay(sourceWith(500));
 
     assertThat(found).hasSize(9);
     PNCP.verify(3, getRequestedFor(urlPathEqualTo(PUBLICATION_PATH)));
@@ -75,7 +78,7 @@ class PncpProcurementSourceTest {
   void doesNotRefetchASinglePage() {
     stubPage(1, 1, recordedNotices());
 
-    assertThat(sourceWith(500).find(ONE_WEEK_IN_SP)).hasSize(3);
+    assertThat(fetchDay(sourceWith(500))).hasSize(3);
     PNCP.verify(1, getRequestedFor(urlPathEqualTo(PUBLICATION_PATH)));
   }
 
@@ -87,7 +90,7 @@ class PncpProcurementSourceTest {
     ((ObjectNode) notices.get(1)).remove("dataEncerramentoProposta");
     stubPage(1, 1, notices);
 
-    List<Procurement> found = sourceWith(500).find(ONE_WEEK_IN_SP);
+    List<FetchedProcurement> found = fetchDay(sourceWith(500));
 
     assertThat(found).hasSize(2);
     assertThat(meters.counter("radar.pncp.notices.rejected", "field", "proposalWindow").count())
@@ -101,7 +104,7 @@ class PncpProcurementSourceTest {
     notices.forEach(notice -> ((ObjectNode) notice).remove("numeroControlePNCP"));
     stubPage(1, 1, notices);
 
-    assertThatThrownBy(() -> sourceWith(500).find(ONE_WEEK_IN_SP))
+    assertThatThrownBy(() -> fetchDay(sourceWith(500)))
         .isInstanceOf(PncpMalformedResponseException.class)
         .hasMessageContaining("every");
   }
@@ -111,7 +114,7 @@ class PncpProcurementSourceTest {
   void anEmptyPageDoesNotEscalate() {
     PNCP.stubFor(get(urlPathEqualTo(PUBLICATION_PATH)).willReturn(aResponse().withStatus(204)));
 
-    assertThat(sourceWith(500).find(ONE_WEEK_IN_SP)).isEmpty();
+    assertThat(fetchDay(sourceWith(500))).isEmpty();
   }
 
   @Test
@@ -119,7 +122,7 @@ class PncpProcurementSourceTest {
   void refusesAFanOutOverTheCap() {
     stubPage(1, 170, recordedNotices());
 
-    assertThatThrownBy(() -> sourceWith(20).find(ONE_WEEK_IN_SP))
+    assertThatThrownBy(() -> fetchDay(sourceWith(20)))
         .isInstanceOf(PncpFanOutTooLargeException.class)
         .hasMessageContaining("170")
         .hasMessageContaining("20");

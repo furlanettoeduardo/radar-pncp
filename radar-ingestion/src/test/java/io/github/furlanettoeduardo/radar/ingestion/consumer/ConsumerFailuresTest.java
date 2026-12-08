@@ -2,6 +2,8 @@ package io.github.furlanettoeduardo.radar.ingestion.consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.furlanettoeduardo.radar.domain.procurement.PncpControlNumber;
+import io.github.furlanettoeduardo.radar.domain.procurement.ProcurementContentionException;
 import java.sql.SQLException;
 import java.time.Duration;
 import org.junit.jupiter.api.DisplayName;
@@ -73,30 +75,52 @@ class ConsumerFailuresTest {
   }
 
   @Test
-  @DisplayName("the backoff spans an outage rather than three visibility timeouts")
-  void theBackoffSpansAnOutage() {
-    Duration base = Duration.ofSeconds(30);
-
-    assertThat(ConsumerFailures.backoffSeconds(1, base)).isEqualTo(30);
-    assertThat(ConsumerFailures.backoffSeconds(2, base)).isEqualTo(120);
-    assertThat(ConsumerFailures.backoffSeconds(3, base)).isEqualTo(480);
+  @DisplayName("losing every compare-and-set race is contention, which waiting out resolves")
+  void contentionIsTransient() {
+    // Another writer won three times in a row. Nothing about the payload is wrong, and the next
+    // receive meets a row that has stopped moving.
+    assertThat(
+            ConsumerFailures.classify(
+                new ProcurementContentionException(
+                    new PncpControlNumber("44935278000126-1-000343/2025"), 3)))
+        .isEqualTo(FailureKind.TRANSIENT);
   }
 
   @Test
-  @DisplayName("three receives with that backoff cover about ten minutes, not ninety seconds")
-  void threeReceivesCoverTenMinutes() {
+  @DisplayName("the backoff grows twentyfold per receive, starting at the visibility timeout")
+  void theBackoffGrowsPerReceive() {
     Duration base = Duration.ofSeconds(30);
-    int total =
-        ConsumerFailures.backoffSeconds(1, base)
-            + ConsumerFailures.backoffSeconds(2, base)
-            + ConsumerFailures.backoffSeconds(3, base);
 
-    assertThat(total)
-        .as("an RDS single-AZ maintenance reboot is minutes, not seconds")
+    assertThat(ConsumerFailures.backoffSeconds(1, base)).isEqualTo(30);
+    assertThat(ConsumerFailures.backoffSeconds(2, base)).isEqualTo(600);
+  }
+
+  @Test
+  @DisplayName("the LAST ATTEMPT comes about ten minutes after the first, not two and a half")
+  void theLastAttemptComesTenMinutesAfterTheFirst() {
+    // The trap this used to fall into: with three receives, the wait after the THIRD one is never
+    // followed by an attempt. SQS dead-letters a message when a fourth receive is attempted, so
+    // only the waits after receives one and two separate real attempts. Summing all three counted
+    // a span no attempt ever reaches: 30 + 120 + 480 = 630 looked right and delivered 150.
+    Duration base = Duration.ofSeconds(30);
+
+    assertThat(ConsumerFailures.attemptSpanSeconds(3, base))
+        .as("an RDS single-AZ maintenance reboot is one to three minutes; this outlasts it")
         .isEqualTo(630);
-    assertThat(total)
-        .as("without the backoff the same three receives span 3 x 30s")
-        .isGreaterThan(7 * (int) base.toSeconds());
+    assertThat(ConsumerFailures.attemptSpanSeconds(3, base))
+        .as("it is the sum of the waits that are followed by another attempt")
+        .isEqualTo(
+            ConsumerFailures.backoffSeconds(1, base) + ConsumerFailures.backoffSeconds(2, base));
+  }
+
+  @Test
+  @DisplayName("a receive is the last one when the redrive policy allows no other")
+  void theLastReceiveIsKnown() {
+    assertThat(ConsumerFailures.isLastReceive(2, 3)).isFalse();
+    assertThat(ConsumerFailures.isLastReceive(3, 3)).isTrue();
+    assertThat(ConsumerFailures.isLastReceive(4, 3))
+        .as("a count past the policy, from a changed policy or a replay, is still the last")
+        .isTrue();
   }
 
   @Test

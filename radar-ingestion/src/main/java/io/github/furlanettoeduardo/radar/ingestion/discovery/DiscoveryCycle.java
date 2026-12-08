@@ -69,14 +69,4 @@ public record DiscoveryCycle(LocalDate date, int lookbackDays) {
     return Stream.iterate(windowStart(), day -> !day.isAfter(date), day -> day.plusDays(1))
         .toList();
   }
-
-  /**
-   * Whether completing a fetch in this cycle would settle {@code publicationDate} for good.
-   *
-   * <p>False for today, which is not a reason to skip it: an open date is worth fetching and simply
-   * cannot be finished.
-   */
-  public boolean coversWhenCompleted(LocalDate publicationDate) {
-    return date.isAfter(publicationDate);
-  }
 }

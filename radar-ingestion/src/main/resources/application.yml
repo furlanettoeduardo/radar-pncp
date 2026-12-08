@@ -47,7 +47,8 @@ radar:
     # 3 receives, then the redrive policy moves the message to the dead letter queue. Kept low on
     # purpose: a genuinely poisoned message should stop being retried quickly and become visible.
     # A database outage no longer burns these, because a transient failure extends the message's
-    # visibility rather than failing immediately. See ADR 0012.
+    # visibility rather than failing immediately. See ADR 0012, and ADR 0013 for the arithmetic: the
+    # last receive is never extended, because no attempt would follow it.
     max-receive-count: 3
   discovery:
     # Overlaps the schedule deliberately rather than matching it. A run that looks back exactly as

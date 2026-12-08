@@ -126,8 +126,12 @@ every message in flight** — and an RDS single-AZ maintenance reboot is minutes
 
 The consumer therefore distinguishes the two; the decision and its alternatives are recorded in
 [ADR 0012](adr/0012-transient-failures-extend-visibility.md). A transient failure extends the message's visibility
-instead of letting it come straight back: 30s, then 2 minutes, then 8 minutes, so the same three
-receives span about ten and a half minutes. Extending visibility does not consume a receive.
+instead of letting it come straight back: 30s after the first receive, then 10 minutes after the
+second, so the three attempts span about ten and a half minutes. The third receive is the last and
+is not extended: if it fails too, the message goes to the dead letter queue straight away, logged as
+a transient failure that outlasted its retries. The arithmetic is in
+[ADR 0013](adr/0013-backoff-is-sized-by-attempts-not-waits.md). Extending visibility does not
+consume a receive.
 
 Consequences to keep in mind:
 

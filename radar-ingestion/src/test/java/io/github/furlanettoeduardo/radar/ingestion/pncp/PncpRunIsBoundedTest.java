@@ -9,12 +9,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import io.github.furlanettoeduardo.radar.domain.common.BrazilianState;
-import io.github.furlanettoeduardo.radar.domain.port.ProcurementQuery;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -38,9 +37,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 class PncpRunIsBoundedTest {
 
   private static final String PUBLICATION_PATH = "/v1/contratacoes/publicacao";
-  private static final ProcurementQuery ONE_WEEK_IN_SP =
-      new ProcurementQuery(
-          LocalDate.of(2026, 9, 15), LocalDate.of(2026, 9, 21), Set.of(BrazilianState.SP));
+  private static final LocalDate DAY = LocalDate.of(2026, 9, 15);
 
   /** Forty pages of nothing: enough that the second phase cannot possibly finish in time. */
   private static final String FORTY_EMPTY_PAGES =
@@ -102,7 +99,11 @@ class PncpRunIsBoundedTest {
                 assertThatThrownBy(
                         () ->
                             sourceWith(Duration.ofMillis(300), Duration.ofMinutes(5), 8)
-                                .find(ONE_WEEK_IN_SP))
+                                .fetchChunk(
+                                    DAY,
+                                    6,
+                                    BrazilianState.SP,
+                                    Instant.now().plus(Duration.ofMinutes(5))))
                     .isInstanceOf(PncpUnavailableException.class));
 
     assertThat(elapsed)
@@ -125,7 +126,11 @@ class PncpRunIsBoundedTest {
                 assertThatThrownBy(
                         () ->
                             sourceWith(Duration.ofSeconds(3), Duration.ofSeconds(4), 1)
-                                .find(ONE_WEEK_IN_SP))
+                                .fetchChunk(
+                                    DAY,
+                                    6,
+                                    BrazilianState.SP,
+                                    Instant.now().plus(Duration.ofSeconds(4))))
                     .isInstanceOf(FanOutTimedOutException.class));
 
     // Phase one costs 2.5s of the 4s budget. If each phase starts the clock again, this run takes

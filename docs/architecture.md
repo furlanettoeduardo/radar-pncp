@@ -45,41 +45,45 @@ flowchart LR
 
     class API,PG built;
     class ING,PNCP built;
-    class LLM,SQS,DLQ,DDB,CLIENT planned;
+    class SQS,DLQ built;
+    class LLM,DDB,CLIENT planned;
 ```
 
-## What exists today, after stage 03
+## What exists today, after stage 04
 
 | Component | State | Evidence |
 | --- | --- | --- |
-| `radar-domain` | Model, five scoring rules, scoring engine, three ports | 71 tests, including seeded invariants for the 0-100 bound and determinism |
-| `radar-shared` | Empty on purpose, purity enforced | `SharedContractsPurityTest`, enforcer `enforce-shared-purity` |
-| `radar-api` | Boots, Flyway migrates, actuator answers | `RadarApiApplicationIT`, 4 tests against real PostgreSQL 16 |
-| `radar-ingestion` | PNCP adapter: fetches, maps, bounded fan out | 66 tests, including a live smoke test run manually against real PNCP |
-| PostgreSQL 16 | Running in `docker-compose.yml`, one smoke migration | `V1__create_schema_version_smoke_table.sql` |
+| `radar-domain` | Model, five scoring rules, scoring engine, the ingestion decision, three ports | 119 tests, including seeded invariants for the 0-100 bound and determinism; 95.9% of lines covered |
+| `radar-shared` | The `ProcurementDiscovered` contract, versioned, purity enforced | 15 tests, `SharedContractsPurityTest`, enforcer `enforce-shared-purity`; 100% covered |
+| `radar-api` | Boots, owns the schema through Flyway (V1 to V5), actuator answers | `RadarApiApplicationIT`, 4 tests against real PostgreSQL 16 |
+| `radar-ingestion` | Chunked discovery on a schedule under a database lock, the PNCP client, the SQS publisher and consumer, PostgreSQL persistence, coverage gap detection | 148 unit tests and 73 integration tests against real PostgreSQL 16 and LocalStack SQS; 89.4% of lines covered |
+| PostgreSQL 16 | `procurement`, `discovery_chunk`, `discovery_coverage_gap`, `shedlock` | `SchemaConstraintsIT`, and every adapter test applies the real migrations |
+| SQS and its dead letter queue | LocalStack locally, real SQS in production; redrive after three receives | `SqsProcurementPublisherIT`, `DatabaseOutageDoesNotPoisonMessagesIT` |
+
+Coverage has a floor per module that `mvn verify` enforces; see
+[CONTRIBUTING](../CONTRIBUTING.md#definition-of-done-for-a-stage).
 
 ### Measured footprint
 
-Taken with `docker stats` against the compose stack, all three containers healthy and idle:
+Taken with `docker stats` against the compose stack, both services healthy and idle, on
+2026-12-08:
 
 | Container | Resident | Container limit |
 | --- | --- | --- |
-| `radar-api` | 141.5 MiB | 320 MiB |
-| `radar-ingestion` | 124.1 MiB | 320 MiB |
-| `radar-postgres` | 43.0 MiB | 256 MiB |
-| **Total** | **308.6 MiB** | 896 MiB |
+| `radar-api` | 146.0 MiB | 320 MiB |
+| `radar-ingestion` | 193.4 MiB | 320 MiB |
+| **Both JVMs** | **339.4 MiB** | ceiling 400 MiB |
 
-That is the idle floor with no business logic in either service, measured on a developer machine
-where PostgreSQL shares the host. It is the number every later stage is measured against: if a
-feature moves it materially, the feature pays for itself or it does not ship.
+The stage 03 idle floor, with no business logic, was 265.6 MiB for the two JVMs. How the figures
+are taken, what spends the remaining headroom, and the history of each reading are in
+[configuration.md](configuration.md#memory-measured-with-the-listener-live).
 
 The domain is framework free and enforced twice, by the maven-enforcer-plugin on the dependency
-tree and by `DomainPurityTest` on the imports. Both checks now run against real classes rather
-than an empty module.
+tree and by `DomainPurityTest` on the imports.
 
-Not started: the scheduler, SQS and its dead letter queue, LLM enrichment, the DynamoDB cache,
-persistence of any kind, GraphQL, auth and the EC2 deployment. `ProcurementSource` is implemented;
-`MatchRepository` and `EnrichmentProvider` are still declarations with no implementation anywhere.
+Not started: LLM enrichment, the DynamoDB cache, matching and its persistence, GraphQL and REST,
+auth and the EC2 deployment. `MatchRepository` and `EnrichmentProvider` are still declarations with
+no implementation anywhere.
 
 ## Constraints that shape the design
 

@@ -50,6 +50,14 @@ class ProcurementDiscoveryJobTest {
   private final StubFetcher fetcher = new StubFetcher();
   private final MeterRegistry meters = new SimpleMeterRegistry();
   private final List<String> order = new ArrayList<>();
+  private final RecordingChunks recording = new RecordingChunks(chunks, order);
+
+  @org.junit.jupiter.api.AfterEach
+  void clearAnyInterruptATestLeftBehind() {
+    // The interrupt test sets the flag on the test thread on purpose. Left set, it would fail
+    // whatever this JVM runs next, far from the test that caused it.
+    Thread.interrupted();
+  }
 
   private ProcurementDiscoveryJob job(int... modalities) {
     return job(Clock.fixed(NOON_UTC, ZoneOffset.UTC), Set.of(BrazilianState.SP), modalities);
@@ -59,7 +67,7 @@ class ProcurementDiscoveryJobTest {
     return new ProcurementDiscoveryJob(
         fetcher,
         publisher,
-        new RecordingChunks(chunks, order),
+        recording,
         new DiscoveryProperties(3, states),
         pncpWith(modalities),
         meters,
@@ -120,6 +128,80 @@ class ProcurementDiscoveryJobTest {
         .as("every chunk failed the same way, so all four are still owed")
         .hasSize(4);
     assertThat(order).contains("publish:a").doesNotContain("complete:2026-09-21/6");
+  }
+
+  @Test
+  @DisplayName("a gap that cannot be resolved never turns a completed chunk into a failed one")
+  void aResolveFailureIsNotAChunkFailure() {
+    // The chunk completed: its messages are on the queue and its row says so. A failure in the
+    // bookkeeping after that is the database's, and recording it against the chunk would count a
+    // covered date as a PNCP failure, on a row that pending() will never return again.
+    fetcher.returnsPerChunk(fetched("a"));
+    recording.resolveGapFails = true;
+
+    DiscoveryReport report = job(6).discover();
+
+    assertThat(order).noneMatch(step -> step.startsWith("failure:"));
+    assertThat(meters.find("radar.pncp.chunks.failed").counter()).isNull();
+    assertThat(report.published()).as("every message was really published").isEqualTo(4);
+    assertThat(chunks.pending(TODAY)).isEmpty();
+  }
+
+  @Test
+  @DisplayName("a chunk another run already completed does not resolve its gap a second time")
+  void aLostCompletionResolvesNothing() {
+    fetcher.returnsPerChunk(fetched("a"));
+    recording.completeLoses = true;
+
+    job(6).discover();
+
+    assertThat(order)
+        .as("the conditional write said another run owns this outcome")
+        .noneMatch(step -> step.startsWith("resolve:"));
+  }
+
+  @Test
+  @DisplayName("failing to record a failure neither hides the failure nor stops the run")
+  void aFailureThatCannotBeRecordedDoesNotStopTheRun() {
+    fetcher.failEverything();
+    recording.recordFailureFails = true;
+
+    org.assertj.core.api.Assertions.assertThatCode(() -> job(6).discover())
+        .doesNotThrowAnyException();
+
+    assertThat(fetcher.asked)
+        .as("every chunk was still attempted: the bookkeeping failure belongs to one chunk")
+        .hasSize(4);
+  }
+
+  @Test
+  @DisplayName("an interrupt stops the run: a shutdown is not a PNCP outage, chunk after chunk")
+  void anInterruptStopsTheRun() {
+    fetcher.interruptAndFail();
+
+    job(6).discover();
+
+    assertThat(fetcher.asked)
+        .as("the chunks after the interrupt stay pending for the next run, unattempted")
+        .hasSize(1);
+    assertThat(meters.find("radar.pncp.chunks.failed").counter())
+        .as("the interrupted chunk is not PNCP's failure either")
+        .isNull();
+  }
+
+  @Test
+  @DisplayName("a chunk that ran out of budget is not counted as a PNCP failure")
+  void aBudgetCutOffIsNotAPncpFailure() {
+    // The run's deadline, spent. The comment on abandoned chunks already says a budget must not
+    // look like an outage; a chunk cut off part way through is the same budget.
+    fetcher.failEverythingWith(
+        new io.github.furlanettoeduardo.radar.ingestion.pncp.FanOutTimedOutException(
+            "ran out of the operation budget"));
+
+    job(6).discover();
+
+    assertThat(meters.find("radar.pncp.chunks.failed").counter()).isNull();
+    assertThat(chunks.pending(TODAY)).as("still owed, for the next attempt").hasSize(4);
   }
 
   @Test
@@ -299,6 +381,8 @@ class ProcurementDiscoveryJobTest {
     private List<FetchedProcurement> perChunk = List.of();
     private boolean failEverything;
     private LocalDate failDate;
+    private RuntimeException failWith;
+    private boolean interruptAndFail;
 
     void returnsPerChunk(FetchedProcurement... procurements) {
       this.perChunk = List.of(procurements);
@@ -308,20 +392,30 @@ class ProcurementDiscoveryJobTest {
       this.failEverything = true;
     }
 
-    void failFor(LocalDate date) {
-      this.failDate = date;
+    void failEverythingWith(RuntimeException failure) {
+      this.failWith = failure;
     }
 
-    @Override
-    public List<FetchedProcurement> fetch(
-        io.github.furlanettoeduardo.radar.domain.port.ProcurementQuery query) {
-      throw new UnsupportedOperationException("the job fetches by chunk");
+    /** What a shutdown looks like from inside a fetch: the flag set, and the fan out giving up. */
+    void interruptAndFail() {
+      this.interruptAndFail = true;
+    }
+
+    void failFor(LocalDate date) {
+      this.failDate = date;
     }
 
     @Override
     public ChunkFetch fetchChunk(
         LocalDate publicationDate, int modalityCode, BrazilianState state, Instant deadline) {
       asked.add(publicationDate + "/" + modalityCode);
+      if (interruptAndFail) {
+        Thread.currentThread().interrupt();
+        throw new IllegalStateException("interrupted while fanning out");
+      }
+      if (failWith != null) {
+        throw failWith;
+      }
       if (failEverything || publicationDate.equals(failDate)) {
         throw new IllegalStateException("PNCP is having one of its afternoons");
       }
@@ -354,6 +448,10 @@ class ProcurementDiscoveryJobTest {
   private final class RecordingChunks implements DiscoveryChunkRepository {
     private final DiscoveryChunkRepository delegate;
 
+    private boolean completeLoses;
+    private boolean resolveGapFails;
+    private boolean recordFailureFails;
+
     RecordingChunks(DiscoveryChunkRepository delegate, List<String> order) {
       this.delegate = delegate;
       publisher.order = order;
@@ -370,19 +468,27 @@ class ProcurementDiscoveryJobTest {
     }
 
     @Override
-    public void recordAttempt(DiscoveryChunk chunk, Instant now) {
-      delegate.recordAttempt(chunk, now);
+    public void recordAttempt(DiscoveryChunk chunk) {
+      delegate.recordAttempt(chunk);
     }
 
     @Override
     public boolean complete(
         DiscoveryChunk chunk, Instant now, int pagesFetched, int noticesPublished) {
       order.add("complete:" + chunk.publicationDate() + "/" + chunk.modalityCode());
+      if (completeLoses) {
+        // Another run completed it first: the conditional write reports that it lost.
+        return false;
+      }
       return delegate.complete(chunk, now, pagesFetched, noticesPublished);
     }
 
     @Override
     public void recordFailure(DiscoveryChunk chunk, Instant now, String reason) {
+      order.add("failure:" + chunk.publicationDate() + "/" + chunk.modalityCode());
+      if (recordFailureFails) {
+        throw new IllegalStateException("the database went away too");
+      }
       delegate.recordFailure(chunk, now, reason);
     }
 
@@ -398,6 +504,10 @@ class ProcurementDiscoveryJobTest {
     @Override
     public void resolveGap(
         LocalDate publicationDate, int modalityCode, BrazilianState state, Instant now) {
+      order.add("resolve:" + publicationDate + "/" + modalityCode);
+      if (resolveGapFails) {
+        throw new IllegalStateException("the database blinked");
+      }
       delegate.resolveGap(publicationDate, modalityCode, state, now);
     }
 

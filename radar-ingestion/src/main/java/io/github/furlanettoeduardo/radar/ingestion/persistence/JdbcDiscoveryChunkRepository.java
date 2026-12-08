@@ -70,13 +70,14 @@ public final class JdbcDiscoveryChunkRepository implements DiscoveryChunkReposit
   }
 
   @Override
-  public void recordAttempt(DiscoveryChunk chunk, Instant now) {
+  public void recordAttempt(DiscoveryChunk chunk) {
     key(
             jdbc.sql(
                 """
                 UPDATE discovery_chunk SET attempts = attempts + 1
                 WHERE cycle_date = :cycleDate AND publication_date = :publicationDate
                   AND modality_code = :modalityCode AND state = :state
+                  AND completed_at IS NULL
                 """),
             chunk)
         .update();
@@ -114,6 +115,7 @@ public final class JdbcDiscoveryChunkRepository implements DiscoveryChunkReposit
                 UPDATE discovery_chunk SET last_failure_at = :now, last_failure = :reason
                 WHERE cycle_date = :cycleDate AND publication_date = :publicationDate
                   AND modality_code = :modalityCode AND state = :state
+                  AND completed_at IS NULL
                 """),
             chunk)
         .param("now", utc(now))
@@ -124,6 +126,11 @@ public final class JdbcDiscoveryChunkRepository implements DiscoveryChunkReposit
   @Override
   public List<CoverageGap> detectGaps(
       LocalDate windowStart, List<Integer> modalityCodes, Set<BrazilianState> states, Instant now) {
+    if (modalityCodes.isEmpty() || states.isEmpty()) {
+      // Nothing configured is nothing to answer for. Sent on, an empty list expands to IN (),
+      // which PostgreSQL refuses as a syntax error.
+      return List.of();
+    }
     // The series is generated from the calendar rather than read from the rows. A service that was
     // down for a week never planned those dates, so a check that only looked at existing rows
     // would report nothing and lose the days in silence -- which is the failure the lookback

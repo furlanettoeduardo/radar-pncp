@@ -1,5 +1,7 @@
 package io.github.furlanettoeduardo.radar.ingestion.consumer;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.awspring.cloud.sqs.annotation.SqsListener;
 import io.awspring.cloud.sqs.listener.SqsHeaders;
 import io.awspring.cloud.sqs.listener.Visibility;
@@ -57,6 +59,8 @@ public final class ProcurementDiscoveredListener {
   private final MeterRegistry meters;
   private final Clock clock;
   private final Duration baseVisibility;
+  private final int maxReceiveCount;
+  private final DistributionSummary lateArrivals;
 
   public ProcurementDiscoveredListener(
       ProcurementIngestion ingestion,
@@ -69,6 +73,15 @@ public final class ProcurementDiscoveredListener {
     this.meters = Objects.requireNonNull(meters, "the listener needs somewhere to count");
     this.clock = Objects.requireNonNull(clock, "the listener needs a clock");
     this.baseVisibility = properties.visibilityTimeout();
+    this.maxReceiveCount = properties.maxReceiveCount();
+    // Registered once. Building it per message returned the same meter from the registry anyway,
+    // after allocating a builder for every notice that arrived late.
+    this.lateArrivals =
+        DistributionSummary.builder(LATE_ARRIVAL_SUMMARY)
+            .description("Age in days of a newly inserted notice, when older than yesterday")
+            .baseUnit("days")
+            .serviceLevelObjectives(1, 2, 3, 4, 5, 7, 14)
+            .register(meters);
   }
 
   @SqsListener("${radar.queues.procurement-discovered}")
@@ -110,10 +123,10 @@ public final class ProcurementDiscoveredListener {
     }
   }
 
-  private com.fasterxml.jackson.databind.JsonNode readPayload(ProcurementDiscovered message) {
+  private JsonNode readPayload(ProcurementDiscovered message) {
     try {
       return PncpJson.mapper().readTree(message.rawPayload());
-    } catch (com.fasterxml.jackson.core.JsonProcessingException unreadable) {
+    } catch (JsonProcessingException unreadable) {
       throw new IllegalStateException(
           "message " + message.pncpControlNumber() + " carried a payload that is not JSON",
           unreadable);
@@ -122,10 +135,14 @@ public final class ProcurementDiscoveredListener {
 
   private void record(IngestionOutcome outcome) {
     switch (outcome) {
-      case IngestionOutcome.Stored stored -> {
-        meters.counter(OUTCOME_COUNTER, "outcome", "stored").increment();
-        recordLateArrival(stored.procurement());
+      case IngestionOutcome.Inserted inserted -> {
+        meters.counter(OUTCOME_COUNTER, "outcome", "inserted").increment();
+        // A first sighting only. An edit to a notice we already hold says nothing about how late
+        // we were to see it, and the lookback is sized from this distribution.
+        recordLateArrival(inserted.procurement());
       }
+      case IngestionOutcome.Replaced replaced ->
+          meters.counter(OUTCOME_COUNTER, "outcome", "replaced").increment();
       case IngestionOutcome.Unchanged unchanged ->
           // Expected rather than exceptional: SQS is at-least-once by design.
           meters.counter(OUTCOME_COUNTER, "outcome", "unchanged").increment();
@@ -158,12 +175,7 @@ public final class ProcurementDiscoveredListener {
       // Today and yesterday are the ordinary case; recording them would bury the signal.
       return;
     }
-    DistributionSummary.builder(LATE_ARRIVAL_SUMMARY)
-        .description("Age in days of a newly stored notice, when older than yesterday")
-        .baseUnit("days")
-        .serviceLevelObjectives(1, 2, 3, 4, 5, 7, 14)
-        .register(meters)
-        .record(ageInDays);
+    lateArrivals.record(ageInDays);
   }
 
   private void handle(
@@ -171,26 +183,52 @@ public final class ProcurementDiscoveredListener {
       ProcurementDiscovered message,
       Visibility visibility,
       int receiveCount) {
-    if (ConsumerFailures.classify(failure) == FailureKind.TRANSIENT) {
-      int backoff = ConsumerFailures.backoffSeconds(receiveCount, baseVisibility);
-      // Extending the visibility does not consume another receive; it only delays the next one, so
-      // the three receives the redrive policy allows now span an outage rather than 90 seconds.
-      visibility.changeTo(backoff);
-      LOG.warn(
-          "transient failure consuming {} on receive {}; hiding it for {}s rather than spending a "
-              + "receive on an outage: {}",
+    if (ConsumerFailures.classify(failure) != FailureKind.TRANSIENT) {
+      LOG.error(
+          "poison message {} on receive {}; letting the redrive policy take it to the dead letter "
+              + "queue: {}",
           message.pncpControlNumber(),
           receiveCount,
-          backoff,
-          failure.getMessage());
+          failure.toString());
       return;
     }
-    LOG.error(
-        "poison message {} on receive {}; letting the redrive policy take it to the dead letter "
-            + "queue: {}",
+    if (ConsumerFailures.isLastReceive(receiveCount, maxReceiveCount)) {
+      // No attempt follows this receive: the next one is where SQS dead-letters the message.
+      // Extending here would only postpone the dead letter queue, by hours at this end of the
+      // backoff, hiding a failure that outlasted every retry the policy allows.
+      LOG.error(
+          "transient failure consuming {} on its last receive ({} of {}); the outage outlasted the "
+              + "retries, so the redrive policy takes it to the dead letter queue: {}",
+          message.pncpControlNumber(),
+          receiveCount,
+          maxReceiveCount,
+          failure.toString());
+      return;
+    }
+    int backoff = ConsumerFailures.backoffSeconds(receiveCount, baseVisibility);
+    try {
+      // Extending the visibility does not consume another receive; it only delays the next one, so
+      // the receives the redrive policy allows span an outage rather than 90 seconds.
+      visibility.changeTo(backoff);
+    } catch (RuntimeException unextended) {
+      // A call to SQS, and it fails in the same network blips the database does. It must never
+      // replace the failure being handled: kept on it instead, and the message is redelivered at
+      // the plain visibility timeout, which is what would have happened without the backoff.
+      failure.addSuppressed(unextended);
+      LOG.warn(
+          "could not extend the visibility of {} to {}s; it will be retried at the queue's own "
+              + "timeout: {}",
+          message.pncpControlNumber(),
+          backoff,
+          unextended.toString());
+    }
+    LOG.warn(
+        "transient failure consuming {} on receive {}; hiding it for {}s rather than spending a "
+            + "receive on an outage: {}",
         message.pncpControlNumber(),
         receiveCount,
-        failure.getMessage());
+        backoff,
+        failure.toString());
   }
 
   private static int parseReceiveCount(String header) {
@@ -198,6 +236,9 @@ public final class ProcurementDiscoveredListener {
       return Integer.parseInt(header);
     } catch (NumberFormatException unreadable) {
       // Treat an unreadable count as the first receive: the shortest backoff, never the longest.
+      // Said out loud, because a header that is always unreadable would quietly turn every retry
+      // into the shortest one and send outages to the dead letter queue sooner than designed.
+      LOG.warn("unreadable SQS receive count '{}'; treating it as the first receive", header);
       return 1;
     }
   }
