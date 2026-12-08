@@ -145,3 +145,12 @@ states against every table.
 Of the three static analysis findings in ingestion, two are false positives: a `\n` inside a
 deliberately multi-line startup message, and a constructor that stores an injected collaborator.
 The third is the `PncpJson` item above.
+
+## Correction, found in stage 06
+
+The coverage floors above were verified with `mvn clean verify -Pintegration`, and they hold there.
+**The plain `mvn clean verify` failed them for `radar-ingestion`**, which measures about 75% of
+lines on unit tests alone, because its JDBC adapters and SQS wiring are tested only against real
+PostgreSQL and LocalStack. A check without `clean` read the integration tests' coverage data left
+in `target/` and hid it. Since stage 06, `radar-ingestion` and `radar-api` hold 80% under
+`-Pintegration` and a lower unit-only floor without it; see CONTRIBUTING.
