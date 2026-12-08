@@ -6,14 +6,13 @@ enriches them with an LLM, and matches them against company profiles.
 Two Spring Boot services, one t3.micro, inside the AWS free tier. The constraint is the point:
 every dependency and every AWS service in this repository had to earn its place in 1 GB of RAM.
 
-> **Status: stage 04 complete, ingestion end to end.** Notices are discovered from PNCP, published
-> to SQS and stored in PostgreSQL, on a schedule, without losing a day quietly. Discovery is chunked
-> by publication date and modality, so one failed page no longer discards a whole run — against an
-> API measured failing 36 of 42 calls in an afternoon, that mattered. A date that leaves the lookback
-> window uncovered becomes a named, alertable event rather than an absence. The consumer is
-> idempotent and tells a poisoned message apart from a database outage, so a maintenance reboot does
-> not fill the dead letter queue. Enrichment and the API are next. See
-> [docs/architecture.md](docs/architecture.md) for what is built and what is planned,
+> **Status: stage 05 complete, notices are classified.** Notices are discovered from PNCP,
+> published to SQS and stored in PostgreSQL, on a schedule, without losing a day quietly. An hourly
+> job then asks Claude which of fifteen segments each open notice belongs to, keeps the answer by
+> the notice's text so that no text is paid for twice, remembers refusals, and never spends more
+> than a configured number of calls in any 24 hours. A provider outage loses nothing: the notices
+> wait for the next run. Enrichment is off until an API key is configured. Matching and the API are
+> next. See [docs/architecture.md](docs/architecture.md) for what is built and what is planned,
 > [docs/configuration.md](docs/configuration.md) for which of the numbers are evidence,
 > [docs/runbook.md](docs/runbook.md) for operating it, and [docs/adr](docs/adr) for why.
 
@@ -73,6 +72,11 @@ Once the stack is up:
 | <http://localhost:8081/actuator/health> | radar-ingestion |
 | <http://localhost:8081/actuator/info> | radar-ingestion |
 | `localhost:5432`, database `radar`, user `radar` | PostgreSQL |
+
+To try enrichment locally, export `ANTHROPIC_API_KEY` and `RADAR_ENRICHMENT_ENABLED=true` and add
+them to the `radar-ingestion` environment; every call counts against your key, at most
+`RADAR_ENRICHMENT_CALLS_PER_DAY` (200) in any 24 hours. See the
+[runbook](docs/runbook.md#enrichment).
 
 Only `health` and `info` are exposed. Any other actuator endpoint returns 404 by design, and a
 test asserts it.
