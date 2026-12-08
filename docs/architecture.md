@@ -47,7 +47,7 @@ flowchart LR
     class CLIENT built;
 ```
 
-## What exists today, after stage 07
+## What exists today, after stage 08
 
 | Component | State | Evidence |
 | --- | --- | --- |
@@ -76,7 +76,7 @@ minute and the match list requested every 30 seconds, median of eight readings:
 
 The planning figure stays the highest stage reading, 359.7 MiB. One cold start read radar-ingestion
 at about 228 MiB and did not reproduce; it is recorded in configuration.md and is the first thing
-stage 08 measures on the real instance.
+the first measurement on the real instance, after the first apply, should settle.
 
 How the figures are taken, and the history of each reading, are in
 [configuration.md](configuration.md#memory-measured-with-the-listener-live).
@@ -84,7 +84,12 @@ How the figures are taken, and the history of each reading, are in
 The domain is framework free and enforced twice, by the maven-enforcer-plugin on the dependency
 tree and by `DomainPurityTest` on the imports.
 
-Not started: the AWS deployment. GraphQL was measured and declined; see ADR 0018.
+The AWS footprint is code: [infra/terraform](../infra/terraform) creates the instance, the
+database, the queues, the secrets, the logs and ten alarms, and CI checks it on every push. It
+has **not been applied**: there were no credentials, and an apply changes a bill, which is a
+person's decision. [infra/README.md](../infra/README.md) is the procedure, plan first, and
+[ADR 0019](adr/0019-one-instance-rds-and-sqs-in-the-default-vpc.md) the design. GraphQL was
+measured and declined; see ADR 0018.
 
 ## Constraints that shape the design
 

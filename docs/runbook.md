@@ -2,8 +2,9 @@
 
 What to check when something looks wrong, and what the numbers behind it mean.
 
-Stage 8 creates the queues and the alarms; this page is what they will be created from, and what
-they mean once they exist.
+`infra/terraform` creates the queues and the alarms from the numbers on this page; the
+[Alarms](#alarms) section says what to do when each one fires. Deploying, reaching the API and
+rotating secrets are in [infra/README.md](../infra/README.md).
 
 ## Queue attributes
 
@@ -65,7 +66,7 @@ ORDER BY publication_date;
 Empty is the healthy state, which is the point of a separate table. A row means a publication date
 left the lookback window without any cycle ever completing it after that date closed, and its
 notices were never collected. It is recoverable only by backfill. This is what
-`radar.pncp.chunks.expired` alerts on in stage 8.
+the `radar-pncp-coverage-gap` alarm fires on, from the log line the job writes for it.
 
 **Backfills that are stuck:**
 
@@ -101,8 +102,9 @@ To fetch a publication date again, record a manual chunk and let the next cycle 
 fetching, publishing and completion ordering then exist once rather than twice.
 
 Run `radar-api/src/main/resources/db/operations/backfill-discovery-chunk.sql` with **bound**
-parameters — never substituted into the text, and never typed by hand against production. Stage 8
-runs it through SSM.
+parameters — never substituted into the text, and never typed by hand against production. In
+production, run it on the instance through Session Manager, with a throwaway PostgreSQL client
+container and `psql -v` variables, which psql binds as parameters with `:'name'`.
 
 | Parameter | Meaning |
 | --- | --- |
@@ -262,3 +264,22 @@ blank, nobody can register companies, which is the safe state to fall back to.
 SELECT c.cnpj, count(*) FILTER (WHERE k.revoked_at IS NULL) AS live, count(*) AS issued
 FROM company c LEFT JOIN api_key k ON k.company_id = c.id GROUP BY c.cnpj;
 ```
+
+## Alarms
+
+Every alarm goes to the SNS topic's email. Each one means a person has something to do.
+
+| Alarm | Means | Do |
+| --- | --- | --- |
+| `radar-pncp-dead-letters` | A message failed three receives | Read the log line for its control number, fix the cause, then [redrive](#redrive). |
+| `radar-pncp-queue-not-draining` | A notice has waited over an hour | The consumer is down or failing: check `radar-ingestion`'s logs and `systemctl status radar`. |
+| `radar-pncp-coverage-gap` | A publication date was never collected | [Backfill](#backfill) it. The only alarm that means data was lost. |
+| `radar-pncp-instance-recover` | The host failed; EC2 moved the instance | Nothing, if it comes back healthy. Check the services started. |
+| `radar-pncp-instance-unhealthy` | The instance failed its own check; EC2 rebooted it | Look at the console output and the logs from before the reboot. |
+| `radar-pncp-cpu-credits-low` | Standard credits nearly spent; throttling is next | Usually a runaway loop or an oversized discovery window; see what is busy. |
+| `radar-pncp-db-storage-low` | Under 2 GiB left of 20 | Check `match` and `feedback` growth; matches of closed notices are the first retention candidate. |
+| `radar-pncp-db-memory-low` | The database is short of memory | Check for long-running queries in `pg_stat_activity`. |
+| `radar-pncp-db-connections-high` | More connections than the two pools explain | Something else is connecting; find it in `pg_stat_activity`. |
+| `radar-pncp-rejected-notices` | Over 10 notices an hour the mapper could not read | Read the `PNCP notice rejected` lines: a field PNCP changed, or a mapper bug. Compare with docs/samples. |
+
+Logs are in the CloudWatch log group `/radar-pncp`, one stream per service, kept 14 days.

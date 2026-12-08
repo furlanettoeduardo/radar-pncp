@@ -104,7 +104,7 @@ after verification:
 | Read the clock again for a chunk's `completed_at` | The job reads the clock once per chunk by design. The value is only used by the runbook, and coverage rests on `cycle_date`. |
 | `generate_series(date, date, interval)` resolving to `timestamptz` | PostgreSQL adds a day in local calendar time, so a DST transition still yields every date once. No failing case exists to write a test for. |
 | Rounding: the breakdown's points can differ from the score by one | That is a product decision about what a user sees, not a defect. |
-| `-XX:+ExitOnOutOfMemoryError` in the images | Right for production, but only together with a restart policy, which is stage 8's deployment design. Recommended there. |
+| `-XX:+ExitOnOutOfMemoryError` in the images | Right for production, but only together with a restart policy, which is stage 8's deployment design. **Done in stage 08**, in the production compose file with `restart: unless-stopped`. |
 | Drop Tomcat from radar-ingestion, which serves only actuator | It changes how health is served, and wants a memory measurement and a decision of its own. |
 | An OWASP dependency CVE scan | Needs the full NVD database. Worth adding to CI in stage 8. |
 
@@ -115,7 +115,8 @@ after verification:
   passed in every isolated run. Its 10 second poll is the likely culprit. It is not touched by this
   pass and is left for a change of its own.
 - **Alerting on `radar.pncp.notices.rejected`.** A mapper bug that rejects a share of notices is
-  counted but not alarmed. That belongs with stage 8's alarms.
+  counted but not alarmed. **Done in stage 08:** the `radar-pncp-rejected-notices` alarm, from the
+  log line.
 - **The `outcome` tag of `radar.procurement.ingested` changed** from `stored` to `inserted` and
   `replaced`. Nothing in this repository filters on it; anything outside it must follow.
 
