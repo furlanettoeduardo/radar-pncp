@@ -14,6 +14,15 @@
   <name>radar-api</name>
   <description>REST and GraphQL entry points, matching queries, auth. Owns the database schema.</description>
 
+  <properties>
+    <!--
+      No floor yet: the only class is main(), covered by RadarApiApplicationIT rather than by a
+      unit test. Raise to the project default once the matching API brings code of its own.
+    -->
+    <coverage.line.minimum>0.00</coverage.line.minimum>
+    <coverage.branch.minimum>0.00</coverage.branch.minimum>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>io.github.furlanettoeduardo</groupId>

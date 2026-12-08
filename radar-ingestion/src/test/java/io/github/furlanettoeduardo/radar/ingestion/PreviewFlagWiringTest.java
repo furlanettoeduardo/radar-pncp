@@ -74,8 +74,10 @@ class PreviewFlagWiringTest {
     String pom = read(Path.of("pom.xml"));
 
     assertThat(pom).contains("<arg>" + FLAG + "</arg>");
-    assertThat(pom.split("<argLine>" + FLAG + "</argLine>", -1))
-        .as("surefire and failsafe each need it")
+    // @{argLine} first: it is where the coverage agent arrives, and an argLine that replaced it
+    // with the bare flag would silently turn coverage off for this module.
+    assertThat(pom.split("<argLine>@\\{argLine} " + FLAG + "</argLine>", -1))
+        .as("surefire and failsafe each need it, after the coverage agent")
         .hasSize(3);
   }
 

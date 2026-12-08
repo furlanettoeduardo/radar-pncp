@@ -14,6 +14,11 @@
   <name>radar-domain</name>
   <description>Pure domain model and business rules. No framework, at compile time or runtime.</description>
 
+  <properties>
+    <!-- The rules live here, so the floor is higher: measured at 95.9% when introduced. -->
+    <coverage.line.minimum>0.95</coverage.line.minimum>
+  </properties>
+
   <dependencies>
     <!--
       Production scope is intentionally empty and must stay that way.
