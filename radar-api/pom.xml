@@ -15,7 +15,7 @@
   <description>REST and GraphQL entry points, matching queries, auth. Owns the database schema.</description>
 
   <properties>
-    <shedlock.version>6.10.0</shedlock.version>
+    <shedlock.version>7.12.0</shedlock.version>
     <!--
       Two floors, because this module's code is mostly JDBC adapters, and those are tested against
       a real PostgreSQL by integration tests rather than against mocks. The plain build runs unit
