@@ -47,16 +47,17 @@ flowchart LR
     class CLIENT planned;
 ```
 
-## What exists today, after stage 05
+## What exists today, after stage 06
 
 | Component | State | Evidence |
 | --- | --- | --- |
-| `radar-domain` | Model, five scoring rules, scoring engine, the ingestion decision, the enrichment decision, five ports | 158 tests, including seeded invariants for the 0-100 bound and determinism; 96.3% of lines covered |
-| `radar-shared` | The `ProcurementDiscovered` contract, versioned, purity enforced | 15 tests, `SharedContractsPurityTest`, enforcer `enforce-shared-purity`; 100% covered |
-| `radar-api` | Boots, owns the schema through Flyway (V1 to V6), actuator answers | `RadarApiApplicationIT`, 4 tests against real PostgreSQL 16 |
-| `radar-ingestion` | Chunked discovery on a schedule under a database lock, the PNCP client, the SQS publisher and consumer, PostgreSQL persistence, coverage gap detection, and hourly enrichment with a call ceiling | 200 unit tests and 121 integration tests against real PostgreSQL 16, LocalStack SQS and a stubbed Messages API; 90.9% of lines covered |
-| LLM enrichment | Claude classifies each open notice into the closed segment vocabulary, cached by text, refusals remembered, failures counted, at most 200 calls in any 24 hours, off by default | `ProcurementEnrichmentTest`, `ClaudeEnrichmentProviderTest`, `EnrichmentRunIT`; [ADR 0015](adr/0015-enrichment-cache-in-postgresql.md), [ADR 0016](adr/0016-enrichment-is-a-scheduled-job-with-a-call-ceiling.md) |
-| PostgreSQL 16 | `procurement`, `discovery_chunk`, `discovery_coverage_gap`, `shedlock`, and the enrichment cache: `enrichment`, `enrichment_decline`, `enrichment_failure`, `enrichment_call` | `SchemaConstraintsIT`, and every adapter test applies the real migrations |
+| `radar-domain` | Model, five scoring rules, scoring engine, the ingestion, enrichment and matching decisions, eight ports | 96.6% of lines covered; every port held to a contract shared by its fake and its adapter |
+| `radar-shared` | The `ProcurementDiscovered` contract, versioned, purity enforced | `SharedContractsPurityTest`, enforcer `enforce-shared-purity`; 100% covered |
+| `radar-api` | Owns the schema (V1 to V7); companies, search profiles and matches in PostgreSQL; an hourly matching run that re-scores the open window against every profile | `MatchingJobTest`, the JDBC contracts against real PostgreSQL 16, `ProfilesAndMatchesSchemaIT`; 95.2% of lines covered with integration tests |
+| `radar-ingestion` | Chunked discovery, the PNCP client, the SQS publisher and consumer, PostgreSQL persistence, coverage gap detection, and hourly enrichment aimed at the notices a classification can turn into a match | 90.9% of lines covered; `JdbcEnrichmentRepositoryIT` pins the targeting order |
+| LLM enrichment | Claude classifies open notices into the closed segment vocabulary, cached by text, within a call ceiling, off by default | [ADR 0015](adr/0015-enrichment-cache-in-postgresql.md), [ADR 0016](adr/0016-enrichment-is-a-scheduled-job-with-a-call-ceiling.md) |
+| Matching | Matched pairs kept to show, potential pairs kept to aim enrichment, stale pairs removed, unchanged verdicts not rewritten | [ADR 0017](adr/0017-matching-rescores-the-open-window-hourly.md) |
+| PostgreSQL 16 | Notices, discovery chunks and gaps, the enrichment cache, companies, profiles, matches, ShedLock | Every adapter test applies the real migrations |
 | SQS and its dead letter queue | LocalStack locally, real SQS in production; redrive after three receives | `SqsProcurementPublisherIT`, `DatabaseOutageDoesNotPoisonMessagesIT` |
 
 Coverage has a floor per module that `mvn verify` enforces; see
@@ -64,25 +65,23 @@ Coverage has a floor per module that `mvn verify` enforces; see
 
 ### Measured footprint
 
-Taken with `docker stats` against the compose stack on 2026-12-08, with enrichment switched on
-against a stub of the model API and running every minute, median of eight readings:
+`docker stats` against the compose stack on 2026-12-08, with matching and enrichment both running
+every minute, median of eight readings:
 
 | Container | Resident | Container limit |
 | --- | --- | --- |
-| `radar-api` | 147.1 MiB | 320 MiB |
-| `radar-ingestion` | 195.6 MiB | 320 MiB |
-| **Both JVMs** | **342.7 MiB** | ceiling 400 MiB |
+| `radar-api` | 161.4 MiB | 320 MiB |
+| `radar-ingestion` | 198.3 MiB | 320 MiB |
+| **Both JVMs** | **359.7 MiB** | ceiling 400 MiB |
 
-The first enrichment client, the provider's official SDK, measured 396 MiB for the pair and was
-replaced before merging. How the figures are taken, and the history of each reading, are in
+How the figures are taken, and the history of each reading, are in
 [configuration.md](configuration.md#memory-measured-with-the-listener-live).
 
 The domain is framework free and enforced twice, by the maven-enforcer-plugin on the dependency
 tree and by `DomainPurityTest` on the imports.
 
-Not started: company and search profile persistence, matching and its persistence, GraphQL and
-REST, auth, and the EC2 deployment. `MatchRepository` is still a declaration with no
-implementation anywhere.
+Not started: the HTTP API (REST and GraphQL) over profiles and matches, feedback, auth, and the
+EC2 deployment.
 
 ## Constraints that shape the design
 

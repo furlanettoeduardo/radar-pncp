@@ -6,13 +6,13 @@ enriches them with an LLM, and matches them against company profiles.
 Two Spring Boot services, one t3.micro, inside the AWS free tier. The constraint is the point:
 every dependency and every AWS service in this repository had to earn its place in 1 GB of RAM.
 
-> **Status: stage 05 complete, notices are classified.** Notices are discovered from PNCP,
-> published to SQS and stored in PostgreSQL, on a schedule, without losing a day quietly. An hourly
-> job then asks Claude which of fifteen segments each open notice belongs to, keeps the answer by
-> the notice's text so that no text is paid for twice, remembers refusals, and never spends more
-> than a configured number of calls in any 24 hours. A provider outage loses nothing: the notices
-> wait for the next run. Enrichment is off until an API key is configured. Matching and the API are
-> next. See [docs/architecture.md](docs/architecture.md) for what is built and what is planned,
+> **Status: stage 06 complete, notices are matched to profiles.** Notices are discovered from
+> PNCP, published to SQS and stored in PostgreSQL without losing a day quietly. An hourly job asks
+> Claude which of fifteen segments each open notice belongs to, within a ceiling on calls, and an
+> hourly matching run scores every open notice against every company's search profile, keeping the
+> matches to show and the near misses a classification could still turn into matches. Those near
+> misses are what enrichment spends its calls on first. The HTTP API is next. See
+> [docs/architecture.md](docs/architecture.md) for what is built and what is planned,
 > [docs/configuration.md](docs/configuration.md) for which of the numbers are evidence,
 > [docs/runbook.md](docs/runbook.md) for operating it, and [docs/adr](docs/adr) for why.
 
