@@ -28,7 +28,7 @@ RUN mvn -B -ntp -Dmaven.wagon.http.retryHandler.count=3 -pl radar-ingestion -am 
 # Runtime stage. JRE only, unprivileged user, 256 MB heap as the t3.micro budget
 # requires. JAVA_TOOL_OPTIONS carries the heap and is overridable from docker-compose.yml.
 # ---------------------------------------------------------------------------
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 RUN addgroup -S radar && adduser -S -G radar radar
 WORKDIR /app
 COPY --from=build /workspace/radar-ingestion/target/radar-ingestion-*.jar /app/radar-ingestion.jar
