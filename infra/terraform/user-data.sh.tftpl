@@ -52,8 +52,8 @@ admin_token=$(get /radar-pncp/admin-token)
 printf 'RADAR_DB_PASSWORD=%s\nRADAR_ADMIN_TOKEN=%s\n' "$db_password" "$admin_token" > /opt/radar/api.env.new
 printf 'RADAR_DB_PASSWORD=%s\n' "$db_password" > /opt/radar/ingestion.env.new
 %{ if enrichment_enabled ~}
-model_key=$(get /radar-pncp/anthropic-api-key)
-printf 'ANTHROPIC_API_KEY=%s\n' "$model_key" >> /opt/radar/ingestion.env.new
+model_key=$(get /radar-pncp/groq-api-key)
+printf 'RADAR_ENRICHMENT_API_KEY=%s\n' "$model_key" >> /opt/radar/ingestion.env.new
 %{ endif ~}
 mv /opt/radar/api.env.new /opt/radar/api.env
 mv /opt/radar/ingestion.env.new /opt/radar/ingestion.env
@@ -114,6 +114,7 @@ services:
       RADAR_ENRICHMENT_ENABLED: "${enrichment_enabled}"
       RADAR_ENRICHMENT_CALLS_PER_DAY: "${enrichment_calls_per_day}"
       RADAR_ENRICHMENT_MODEL: ${enrichment_model}
+      RADAR_ENRICHMENT_BASE_URL: https://api.groq.com/openai/v1
       JAVA_TOOL_OPTIONS: -Xmx256m -XX:+ExitOnOutOfMemoryError
     ports:
       - "127.0.0.1:8081:8081"
