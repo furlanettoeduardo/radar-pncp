@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.awspring.cloud.sqs.listener.Visibility;
 import io.github.furlanettoeduardo.radar.domain.port.InMemoryProcurementRepository;
 import io.github.furlanettoeduardo.radar.domain.port.ProcurementRepository;
@@ -84,8 +85,44 @@ class ProcurementDiscoveredListenerTest {
     assertThat(
             procurements.findByControlNumber(new PncpControlNumber("44935278000126-1-000343/2025")))
         .isPresent();
-    assertThat(meters.counter("radar.procurement.ingested", "outcome", "stored").count())
+    assertThat(meters.counter("radar.procurement.ingested", "outcome", "inserted").count())
         .isEqualTo(1.0);
+  }
+
+  @Test
+  @DisplayName("a changed notice replaces the stored one and is counted as a replacement")
+  void aChangeIsCountedAsAReplacement() {
+    listener().onMessage(message(), visibility, "1");
+    listener().onMessage(changedMessage(), visibility, "1");
+
+    assertThat(meters.counter("radar.procurement.ingested", "outcome", "replaced").count())
+        .isEqualTo(1.0);
+  }
+
+  @Test
+  @DisplayName("an edit to an old notice is not a late arrival: only a first sighting is")
+  void anEditIsNotALateArrival() {
+    // The late-arrival distribution is what ADR 0010 reads to size the lookback. An edit to a
+    // notice
+    // published weeks ago is not a notice we were late to see, and counting it would push the
+    // lookback, and with it the request volume against PNCP, up for no reason.
+    listener().onMessage(message(), visibility, "1");
+    listener().onMessage(changedMessage(), visibility, "1");
+
+    assertThat(meters.find("radar.pncp.notices.late_arrival").summary())
+        .isNotNull()
+        .satisfies(summary -> assertThat(summary.count()).isEqualTo(1));
+  }
+
+  /** The same notice with a different object description, so its content hash differs. */
+  private static ProcurementDiscovered changedMessage() {
+    ObjectNode notice = (ObjectNode) firstRecordedNotice();
+    notice.put("objetoCompra", notice.path("objetoCompra").asText() + " (retificado)");
+    return ProcurementDiscovered.of(
+        "44935278000126-1-000343/2025",
+        "hash-of-the-changed-payload",
+        "2026-09-01T17:22:01Z",
+        notice.toString());
   }
 
   @Test
@@ -141,8 +178,42 @@ class ProcurementDiscoveredListenerTest {
         .isInstanceOf(CannotGetJdbcConnectionException.class);
 
     assertThat(visibility.changedTo)
-        .as("second receive, so the second step of the backoff: 30s x 4")
-        .containsExactly(120);
+        .as("second receive, so the second step of the backoff: 30s x 20")
+        .containsExactly(600);
+  }
+
+  @Test
+  @DisplayName("on the last receive the visibility is NOT extended: no attempt would follow it")
+  void theLastReceiveIsNotExtended() {
+    // With maxReceiveCount 3, the receive after this one is where SQS dead-letters the message.
+    // Extending here would only delay the dead letter queue by hours, hiding the failure for no
+    // retry in exchange.
+    ProcurementDiscoveredListener listener = listener(new DatabaseIsDown());
+
+    assertThatThrownBy(() -> listener.onMessage(message(), visibility, "3"))
+        .as("still rethrown, so the message is still never acknowledged")
+        .isInstanceOf(CannotGetJdbcConnectionException.class);
+
+    assertThat(visibility.changedTo).isEmpty();
+  }
+
+  @Test
+  @DisplayName("failing to extend the visibility never replaces the failure being handled")
+  void aVisibilityFailureDoesNotMaskTheOriginal() {
+    // changeTo is a call to SQS. During a network blip it fails too, and an exception thrown from
+    // the handler would replace the database failure: the log would blame SQS for an outage that
+    // was the database's, and the cause chain the classifier read would be gone.
+    ProcurementDiscoveredListener listener = listener(new DatabaseIsDown());
+    Visibility unreachable =
+        seconds -> CompletableFuture.failedFuture(new IllegalStateException("SQS unreachable"));
+
+    assertThatThrownBy(() -> listener.onMessage(message(), unreachable, "1"))
+        .isInstanceOf(CannotGetJdbcConnectionException.class)
+        .satisfies(
+            thrown ->
+                assertThat(thrown.getSuppressed())
+                    .as("the visibility failure is kept, attached to the original")
+                    .hasSize(1));
   }
 
   @Test

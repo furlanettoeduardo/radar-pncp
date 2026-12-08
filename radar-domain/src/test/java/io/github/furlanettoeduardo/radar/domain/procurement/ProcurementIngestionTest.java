@@ -43,7 +43,7 @@ class ProcurementIngestionTest {
   void anUnknownProcurementIsStored() {
     Procurement incoming = aProcurement().hashed("aaa").updatedAt(EARLIER).build();
 
-    assertThat(ingestion.record(incoming)).isInstanceOf(IngestionOutcome.Stored.class);
+    assertThat(ingestion.record(incoming)).isInstanceOf(IngestionOutcome.Inserted.class);
     assertThat(stored.findByControlNumber(incoming.controlNumber())).contains(incoming);
   }
 
@@ -65,7 +65,7 @@ class ProcurementIngestionTest {
     ingestion.record(aProcurement().hashed("aaa").updatedAt(EARLIER).build());
     Procurement newer = aProcurement().hashed("bbb").updatedAt(LATER).build();
 
-    assertThat(ingestion.record(newer)).isInstanceOf(IngestionOutcome.Stored.class);
+    assertThat(ingestion.record(newer)).isInstanceOf(IngestionOutcome.Replaced.class);
     assertThat(stored.findByControlNumber(newer.controlNumber())).contains(newer);
   }
 
@@ -89,7 +89,7 @@ class ProcurementIngestionTest {
     ingestion.record(aProcurement().hashed("aaa").updatedAt(EARLIER).build());
     Procurement sameInstant = aProcurement().hashed("bbb").updatedAt(EARLIER).build();
 
-    assertThat(ingestion.record(sameInstant)).isInstanceOf(IngestionOutcome.Stored.class);
+    assertThat(ingestion.record(sameInstant)).isInstanceOf(IngestionOutcome.Replaced.class);
     assertThat(stored.findByControlNumber(sameInstant.controlNumber())).contains(sameInstant);
   }
 
@@ -100,7 +100,7 @@ class ProcurementIngestionTest {
     ingestion.record(aProcurement().hashed("aaa").updatedAt(LATER).build());
     Procurement undated = aProcurement().hashed("bbb").withoutSourceTimestamp().build();
 
-    assertThat(ingestion.record(undated)).isInstanceOf(IngestionOutcome.Stored.class);
+    assertThat(ingestion.record(undated)).isInstanceOf(IngestionOutcome.Replaced.class);
   }
 
   @Test
@@ -109,7 +109,7 @@ class ProcurementIngestionTest {
     ingestion.record(aProcurement().hashed("aaa").withoutSourceTimestamp().build());
     Procurement dated = aProcurement().hashed("bbb").updatedAt(EARLIER).build();
 
-    assertThat(ingestion.record(dated)).isInstanceOf(IngestionOutcome.Stored.class);
+    assertThat(ingestion.record(dated)).isInstanceOf(IngestionOutcome.Replaced.class);
   }
 
   @Test
@@ -118,7 +118,7 @@ class ProcurementIngestionTest {
     ingestion.record(aProcurement().hashed("aaa").withoutSourceTimestamp().build());
     Procurement changed = aProcurement().hashed("bbb").withoutSourceTimestamp().build();
 
-    assertThat(ingestion.record(changed)).isInstanceOf(IngestionOutcome.Stored.class);
+    assertThat(ingestion.record(changed)).isInstanceOf(IngestionOutcome.Replaced.class);
     assertThat(stored.writes()).isEqualTo(2);
   }
 

@@ -75,6 +75,11 @@ connection is *not* a Spring transient exception and *is* classified as transien
 
 ### The numbers
 
+> **Amended by [ADR 0013](0013-backoff-is-sized-by-attempts-not-waits.md).** The arithmetic below
+> counts the wait after the third receive, which no attempt ever follows: the attempts it bought
+> spanned two and a half minutes, not ten and a half. The multiplier is now twenty and the last
+> receive is not extended. The decision above is unchanged; this section is kept as it was decided.
+
 The backoff multiplies the visibility timeout by four on each failed receive. The first wait is the
 queue's own visibility timeout, so the first retry happens exactly when SQS would have redelivered
 anyway and nothing is slower in the ordinary case.

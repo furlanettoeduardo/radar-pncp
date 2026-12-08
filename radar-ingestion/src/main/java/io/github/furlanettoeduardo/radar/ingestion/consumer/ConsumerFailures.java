@@ -1,5 +1,6 @@
 package io.github.furlanettoeduardo.radar.ingestion.consumer;
 
+import io.github.furlanettoeduardo.radar.domain.procurement.ProcurementContentionException;
 import java.time.Duration;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -25,12 +26,18 @@ public final class ConsumerFailures {
   static final int MAX_SQS_VISIBILITY_SECONDS = 43_200;
 
   /**
-   * Why four: three receives at the plain visibility timeout span 90 seconds, and an RDS single-AZ
-   * maintenance reboot is minutes. A multiplier of two would span three and a half minutes, still
-   * short of it. Four reaches about ten and a half minutes across the three receives, which covers
-   * a routine reboot without an operator.
+   * Why twenty: what has to outlast an outage is the time between the first attempt and the LAST
+   * one, and with three receives only two waits separate attempts. The wait after the third receive
+   * is never followed by one, because SQS dead-letters a message when a fourth receive is
+   * attempted.
+   *
+   * <p>So the span is base + base x multiplier: 30s + 600s = ten and a half minutes, which outlasts
+   * a one to three minute RDS single-AZ maintenance reboot with room to spare. The multiplier was
+   * four, chosen by summing all three waits (30 + 120 + 480); the attempts it actually bought
+   * spanned two and a half minutes, shorter than the reboot it was sized for. See ADR 0013, which
+   * amends the numbers in ADR 0012.
    */
-  private static final int MULTIPLIER = 4;
+  private static final int MULTIPLIER = 20;
 
   private ConsumerFailures() {}
 
@@ -41,6 +48,11 @@ public final class ConsumerFailures {
         return FailureKind.POISON;
       }
       if (cause instanceof DataAccessException) {
+        return FailureKind.TRANSIENT;
+      }
+      if (cause instanceof ProcurementContentionException) {
+        // Every compare-and-set lost to another writer. The payload is fine, and by the next
+        // receive the row has stopped moving: this is the definition of worth waiting out.
         return FailureKind.TRANSIENT;
       }
       if (cause == cause.getCause()) {
@@ -65,5 +77,29 @@ public final class ConsumerFailures {
       }
     }
     return (int) Math.min(seconds, MAX_SQS_VISIBILITY_SECONDS);
+  }
+
+  /**
+   * Whether the redrive policy allows no receive after this one.
+   *
+   * <p>On the last receive, extending the visibility buys no retry: it only postpones the move to
+   * the dead letter queue, by up to hours at the far end of the backoff.
+   */
+  public static boolean isLastReceive(int receiveCount, int maxReceiveCount) {
+    return receiveCount >= maxReceiveCount;
+  }
+
+  /**
+   * Seconds between the first attempt and the last one, if every receive fails transiently.
+   *
+   * <p>The sum of the waits that are followed by another attempt, which is every wait but the last.
+   * This, not the sum of all of them, is the length of outage the consumer survives.
+   */
+  public static int attemptSpanSeconds(int maxReceiveCount, Duration baseVisibility) {
+    long span = 0;
+    for (int receive = 1; receive < maxReceiveCount; receive++) {
+      span += backoffSeconds(receive, baseVisibility);
+    }
+    return (int) Math.min(span, Integer.MAX_VALUE);
   }
 }

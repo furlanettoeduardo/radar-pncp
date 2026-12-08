@@ -59,7 +59,8 @@ import software.amazon.awssdk.services.sqs.model.QueueAttributeName;
  * <p>What is asserted instead is the property that matters: two of the three receives were consumed
  * by the outage, the third stored the message, and the whole thing took longer than three plain
  * visibility timeouts. With a base of 2s an unmodified consumer would have taken its three receives
- * by 6s and dead-lettered the message; the backoff spreads them across 2s, 8s and 32s. A slow
+ * by 6s and dead-lettered the message; the backoff puts the second receive about 2s after the first
+ * and the third about 40s after that. No wait follows the third: it is the last receive. A slow
  * runner makes that elapsed figure larger, never smaller, so it cannot flake in the direction of
  * passing wrongly.
  *
