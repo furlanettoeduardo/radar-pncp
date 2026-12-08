@@ -141,3 +141,65 @@ Consequences to keep in mind:
   from 30s to 60s makes the span twenty-one minutes, not eleven.
 - An outage longer than ten and a half minutes still dead-letters, and that is intended: at that
   point an operator should know, and redrive is safe.
+
+## Enrichment
+
+The hourly job that classifies open procurements with a model. The design is in
+[ADR 0016](adr/0016-enrichment-is-a-scheduled-job-with-a-call-ceiling.md); every number is in
+[configuration.md](configuration.md#enrichment--radarenrichment).
+
+### Switching it on, pausing it, and the bill
+
+| To | Set | Effect |
+| --- | --- | --- |
+| Turn it on | `RADAR_ENRICHMENT_ENABLED=true` and `ANTHROPIC_API_KEY` | Starts at the next `:47`. Without a key the service refuses to start, on purpose. |
+| Pause it without a deploy of code | `RADAR_ENRICHMENT_CALLS_PER_DAY=0` | Every run stops at its first candidate with `budget spent`. Nothing is lost; candidates stay pending. |
+| Cut the cost about forty times | `RADAR_ENRICHMENT_MODEL=claude-haiku-5-5` | Every later call goes to Haiku. Answers already kept stay; they are keyed by text and prompt, not by model. |
+| Change when it runs | `RADAR_ENRICHMENT_CRON` | A Spring cron, in Brasilia time. |
+
+The worst case per day is `calls-per-day` calls, whatever they return. Read the actual spend off
+`radar.enrichment.tokens`, tagged `input`, `output`, `cache_read` and `cache_write`.
+
+### What to watch
+
+`radar.enrichment.outcome`, by `outcome`:
+
+| Outcome | Normal | Worth a look |
+| --- | --- | --- |
+| `classified` | Most of every run | Zero for a day while `enabled` is true |
+| `cache_hit` | Some: one text, several notices | |
+| `declined`, `already_declined` | A few: texts too vague, or refused | A run where most are declined: read the reasons in the log, then the prompt |
+| `unavailable` | Rare, and the run stops at it | Several runs in a row: the provider is down, the key is wrong, or the model id is |
+| `budget_spent` | Once a day when the ceiling binds | |
+
+`unavailable` loses nothing. The procurements stay pending and the next run takes them. A 401 or a
+404 is also `unavailable`, never `declined`, so a wrong key does not blacklist good texts: fix the
+key and the next run proceeds.
+
+### Health queries
+
+```sql
+-- Open notices still waiting for a classification, under prompt version 1.
+SELECT count(*)
+FROM procurement p
+WHERE p.proposal_closes_at > now()
+  AND NOT EXISTS (
+    SELECT 1 FROM enrichment e
+    WHERE e.text_hash = encode(sha256(convert_to(p.object_description, 'UTF8')), 'hex')
+      AND e.prompt_version = 1);
+
+-- Calls spent in the last 24 hours, against the ceiling.
+SELECT count(*) FROM enrichment_call WHERE called_at > now() - INTERVAL '24 hours';
+
+-- Why texts were refused, most recent first.
+SELECT reason, count(*) FROM enrichment_decline GROUP BY reason ORDER BY count(*) DESC;
+```
+
+### Asking again
+
+- **One refused text**: delete its row from `enrichment_decline`. It becomes a candidate again at
+  the next run, if its notice is still open.
+- **Everything, after changing the prompt or the answer format**: raise
+  `ClaudeEnrichmentProvider.PROMPT_VERSION` in the same change. Answers under the old version stop
+  being cache hits and are asked again, soonest to close first, within the ceiling. Old rows are
+  kept and cost nothing; they are what a comparison between prompts would read.

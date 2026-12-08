@@ -329,6 +329,48 @@ circuit open and fails immediately instead of repeating the discovery.
 Revisit when there is production evidence about the shape of PNCP's failures. Until then this is a
 decision on record rather than an untouched default.
 
+## Enrichment — `radar.enrichment.*`
+
+What a model call costs, and what stops the bill from growing. The design is in
+[ADR 0016](adr/0016-enrichment-is-a-scheduled-job-with-a-call-ceiling.md) and the cache in
+[ADR 0015](adr/0015-enrichment-cache-in-postgresql.md).
+
+| Property | Value | Status | Why |
+| --- | --- | --- | --- |
+| `enabled` | **`false`** | **Load-bearing default** | Off unless asked for: a clone without a key runs everything else, and starting the compose stack spends nothing. On without `ANTHROPIC_API_KEY` **refuses to start** rather than answering every hourly run with a 401. `EnrichmentConfigurationTest` pins both. |
+| `model` | `claude-opus-5-5` | **Default, and the cost lever** | The most capable current model. `RADAR_ENRICHMENT_MODEL=claude-haiku-5-5` costs about forty times less per call (arithmetic below); whether its classifications are good enough is a quality decision, not made silently here. The refusal fallback is dropped for Haiku automatically, since it has none. |
+| `effort` | `low` | **Reasoned** | A fifteen-way classification of one sentence. Low is the documented fit for classification. |
+| `max-tokens` | `2048` | **Reasoned** | The answer is a few dozen tokens of JSON. The rest is room for thinking, which cannot be turned off on the default model and counts against this. An answer cut off here is a decline, counted, and visible on `radar.enrichment.outcome{outcome="declined"}`. |
+| `calls-per-day` | `200` | **Guess, bounded by arithmetic** | At most this many calls in **any 24 hours**, attempted, whatever they return. A rolling window, not a calendar day, so it cannot be spent twice across midnight. Below the intake on purpose: the soonest-to-close notices go first, and the worst-case bill is a known number. `0` pauses enrichment without a deploy. |
+| `batch-size` | `20` | **Reasoned** | Per hourly run. 24 runs of 20 could ask for 480, so the ceiling above is what binds, and a run never holds a connection for long. |
+| `timeout` | `60s` | **Guess** | One classification is expected in seconds. A minute is an outage, and the run stops. |
+| `max-retries` | `2` | **Reasoned** | 429, 5xx, 529 and a broken connection are retried with exponential backoff and jitter from 2s, so a call takes at most three attempts. A 400, 413 or 422 is not retried: the same request gets the same answer. After the last attempt the run ends; the next one is an hour away, and nothing is lost meanwhile. |
+| schedule | hourly at `:47` | **Reasoned** | Thirty minutes from discovery's `:17`, so the two never compete for the five connections. |
+
+### What the ceiling costs, and what Haiku would
+
+**Estimated, not measured.** No production call has been made yet; `radar.enrichment.tokens` will
+replace these figures with readings. A call is about 700 input tokens (the system prompt with the
+fifteen segments, the schema, the text) and, at low effort, up to roughly 200 output tokens
+including thinking.
+
+| Model | Per call | At the 200 ceiling | All ~800 notices a day |
+| --- | --- | --- | --- |
+| `claude-opus-5-5` ($4 / $20 per MTok) | ~$0.007 | ~$1.40 a day, ~$42 a month | ~$5.60 a day |
+| `claude-haiku-5-5` ($0.10 / $0.50 per MTok) | ~$0.0002 | ~$0.03 a day, ~$1 a month | ~$0.14 a day |
+
+The intake figure is the measured page volume for SP at 10 notices a page (see the PNCP section),
+before deduplicating identical texts, which only lowers it.
+
+### Considered and not done
+
+- **Prompt caching.** The system prompt is about 550 tokens, below the minimum cacheable prefix, so
+  marking it would silently cache nothing. Revisit if the prompt grows past the minimum.
+- **The Message Batches API**, at half the price. Classification is not latency sensitive, but a
+  batch is submitted, polled and collected across runs, which is a state machine this stage did not
+  need while the ceiling already bounds the bill. Worth it if the ceiling is ever raised to cover
+  the whole intake on Opus.
+
 ## Memory, measured with the listener live
 
 The constraint is a t3.micro: 1 GB of RAM, two JVMs at `-Xmx256m`, and a stated ceiling of **400
@@ -365,9 +407,29 @@ that would spend it:
 - a second SQS listener container, since each has its own polling threads and buffers;
 - anything that adds a framework rather than a class.
 
-`radar-ingestion` is now 36 MiB heavier than `radar-api` and it is the one still growing: stage 5
-adds LLM enrichment to it. **The next thing added to that service should be measured before it is
-merged, not after.**
+### Stage 05: enrichment, measured twice, and the first version rejected
+
+Measured 2026-12-08 in compose, with enrichment switched on against a stub of the Messages API and
+its cron overridden to every minute, so that the readings include the request path rather than an
+idle client. Eight readings 30 seconds apart; the figure is the median.
+
+| `radar-ingestion` | RSS | Verdict |
+| --- | --- | --- |
+| With the provider's official Java SDK, enrichment **off** | about 216 MiB | +23 MiB for a feature nobody switched on |
+| With the provider's official Java SDK, enrichment **running** | about 241 MiB | both JVMs at **396 MiB**, against a 400 MiB ceiling: **rejected** |
+| With plain HTTP over the existing `RestClient`, enrichment **running** | **195.6 MiB** | +2 MiB on stage 04: **kept** |
+
+`radar-api` read 147.1 MiB in the same run, so **both JVMs: 342.7 MiB** with enrichment working.
+
+The SDK cost was paid even switched off because it brings the Kotlin runtime and
+`jackson-module-kotlin`, and Spring Boot registers that module into its own `ObjectMapper` as soon
+as it is on the classpath. The decision and the alternatives are in
+[ADR 0016](adr/0016-enrichment-is-a-scheduled-job-with-a-call-ceiling.md). The planning figure stays
+the highest reading that shipped, 350.5 MiB.
+
+`radar-ingestion` is about 48 MiB heavier than `radar-api`, and stage 06 adds scoring to
+`radar-api`. **Whatever is added next should be measured before it is merged, not after**, which is
+how the SDK was caught.
 
 Only the two JVMs count toward the ceiling. Postgres is RDS in production and LocalStack does not
 exist there; both appear above only because `docker compose up` runs the whole thing locally.

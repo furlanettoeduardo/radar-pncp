@@ -24,19 +24,17 @@ flowchart LR
     subgraph managed["AWS managed, free tier"]
         SQS[["SQS radar-notices"]]
         DLQ[["SQS radar-notices-dlq"]]
-        DDB[("DynamoDB<br/>enrichment cache")]
     end
 
-    PG[("PostgreSQL 16<br/>notices, profiles, matches")]
+    PG[("PostgreSQL 16<br/>notices, enrichment cache,<br/>profiles, matches")]
     CLIENT["API consumer"]
 
     PNCP -->|"scheduled poll"| ING
     ING -->|"raw notice"| SQS
     SQS -->|"consume"| ING
     SQS -.->|"after max receives"| DLQ
-    ING -->|"enrich"| LLM
-    ING -->|"cache lookup / store"| DDB
-    ING -->|"persist enriched notice"| PG
+    ING -->|"classify, hourly, within a call ceiling"| LLM
+    ING -->|"notices, classifications"| PG
     API -->|"read, and owns the schema via Flyway"| PG
     CLIENT -->|"REST / GraphQL"| API
 
@@ -45,19 +43,20 @@ flowchart LR
 
     class API,PG built;
     class ING,PNCP built;
-    class SQS,DLQ built;
-    class LLM,DDB,CLIENT planned;
+    class SQS,DLQ,LLM built;
+    class CLIENT planned;
 ```
 
-## What exists today, after stage 04
+## What exists today, after stage 05
 
 | Component | State | Evidence |
 | --- | --- | --- |
-| `radar-domain` | Model, five scoring rules, scoring engine, the ingestion decision, three ports | 119 tests, including seeded invariants for the 0-100 bound and determinism; 95.9% of lines covered |
+| `radar-domain` | Model, five scoring rules, scoring engine, the ingestion decision, the enrichment decision, five ports | 158 tests, including seeded invariants for the 0-100 bound and determinism; 96.3% of lines covered |
 | `radar-shared` | The `ProcurementDiscovered` contract, versioned, purity enforced | 15 tests, `SharedContractsPurityTest`, enforcer `enforce-shared-purity`; 100% covered |
-| `radar-api` | Boots, owns the schema through Flyway (V1 to V5), actuator answers | `RadarApiApplicationIT`, 4 tests against real PostgreSQL 16 |
-| `radar-ingestion` | Chunked discovery on a schedule under a database lock, the PNCP client, the SQS publisher and consumer, PostgreSQL persistence, coverage gap detection | 148 unit tests and 73 integration tests against real PostgreSQL 16 and LocalStack SQS; 89.4% of lines covered |
-| PostgreSQL 16 | `procurement`, `discovery_chunk`, `discovery_coverage_gap`, `shedlock` | `SchemaConstraintsIT`, and every adapter test applies the real migrations |
+| `radar-api` | Boots, owns the schema through Flyway (V1 to V6), actuator answers | `RadarApiApplicationIT`, 4 tests against real PostgreSQL 16 |
+| `radar-ingestion` | Chunked discovery on a schedule under a database lock, the PNCP client, the SQS publisher and consumer, PostgreSQL persistence, coverage gap detection, and hourly enrichment with a call ceiling | 200 unit tests and 121 integration tests against real PostgreSQL 16, LocalStack SQS and a stubbed Messages API; 90.9% of lines covered |
+| LLM enrichment | Claude classifies each open notice into the closed segment vocabulary, cached by text, refusals remembered, failures counted, at most 200 calls in any 24 hours, off by default | `ProcurementEnrichmentTest`, `ClaudeEnrichmentProviderTest`, `EnrichmentRunIT`; [ADR 0015](adr/0015-enrichment-cache-in-postgresql.md), [ADR 0016](adr/0016-enrichment-is-a-scheduled-job-with-a-call-ceiling.md) |
+| PostgreSQL 16 | `procurement`, `discovery_chunk`, `discovery_coverage_gap`, `shedlock`, and the enrichment cache: `enrichment`, `enrichment_decline`, `enrichment_failure`, `enrichment_call` | `SchemaConstraintsIT`, and every adapter test applies the real migrations |
 | SQS and its dead letter queue | LocalStack locally, real SQS in production; redrive after three receives | `SqsProcurementPublisherIT`, `DatabaseOutageDoesNotPoisonMessagesIT` |
 
 Coverage has a floor per module that `mvn verify` enforces; see
@@ -65,25 +64,25 @@ Coverage has a floor per module that `mvn verify` enforces; see
 
 ### Measured footprint
 
-Taken with `docker stats` against the compose stack, both services healthy and idle, on
-2026-12-08:
+Taken with `docker stats` against the compose stack on 2026-12-08, with enrichment switched on
+against a stub of the model API and running every minute, median of eight readings:
 
 | Container | Resident | Container limit |
 | --- | --- | --- |
-| `radar-api` | 146.0 MiB | 320 MiB |
-| `radar-ingestion` | 193.4 MiB | 320 MiB |
-| **Both JVMs** | **339.4 MiB** | ceiling 400 MiB |
+| `radar-api` | 147.1 MiB | 320 MiB |
+| `radar-ingestion` | 195.6 MiB | 320 MiB |
+| **Both JVMs** | **342.7 MiB** | ceiling 400 MiB |
 
-The stage 03 idle floor, with no business logic, was 265.6 MiB for the two JVMs. How the figures
-are taken, what spends the remaining headroom, and the history of each reading are in
+The first enrichment client, the provider's official SDK, measured 396 MiB for the pair and was
+replaced before merging. How the figures are taken, and the history of each reading, are in
 [configuration.md](configuration.md#memory-measured-with-the-listener-live).
 
 The domain is framework free and enforced twice, by the maven-enforcer-plugin on the dependency
 tree and by `DomainPurityTest` on the imports.
 
-Not started: LLM enrichment, the DynamoDB cache, matching and its persistence, GraphQL and REST,
-auth and the EC2 deployment. `MatchRepository` and `EnrichmentProvider` are still declarations with
-no implementation anywhere.
+Not started: company and search profile persistence, matching and its persistence, GraphQL and
+REST, auth, and the EC2 deployment. `MatchRepository` is still a declaration with no
+implementation anywhere.
 
 ## Constraints that shape the design
 
@@ -92,8 +91,9 @@ These are not preferences; they decide what may and may not be added.
 - **1 GB of RAM, two JVMs at 256 MB each.** No second database engine, no in-process message
   broker, no agent that wants its own heap. The remaining memory belongs to the OS and to
   PostgreSQL while it runs on the same box.
-- **AWS free tier only.** No EKS, no ALB, no NAT Gateway, no Fargate. Queueing is SQS, the cache
-  is DynamoDB, compute is one EC2 instance.
+- **AWS free tier only.** No EKS, no ALB, no NAT Gateway, no Fargate. Queueing is SQS, the
+  enrichment cache is a PostgreSQL table ([ADR 0015](adr/0015-enrichment-cache-in-postgresql.md)),
+  compute is one EC2 instance.
 - **The domain is framework free.** See
   [ADR 0002](adr/0002-bom-import-and-enforced-domain-purity.md).
 - **Capability outranks geography.** Weights are data, a closed deadline disqualifies rather
