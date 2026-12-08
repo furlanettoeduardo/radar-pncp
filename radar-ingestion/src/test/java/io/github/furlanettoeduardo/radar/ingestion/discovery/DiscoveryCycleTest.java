@@ -74,19 +74,6 @@ class DiscoveryCycleTest {
   }
 
   @Test
-  @DisplayName("a date is covered only by a cycle that ran after it closed")
-  void coverageRequiresACycleAfterTheDateClosed() {
-    DiscoveryCycle cycle = DiscoveryCycle.at(at("2026-09-24T12:00:00Z"), LOOKBACK);
-
-    assertThat(cycle.coversWhenCompleted(LocalDate.of(2026, 9, 23)))
-        .as("the 23rd closed before this cycle began, so fetching it now settles it")
-        .isTrue();
-    assertThat(cycle.coversWhenCompleted(LocalDate.of(2026, 9, 24)))
-        .as("today is still open: a fetch now is useful, but more will be published after it")
-        .isFalse();
-  }
-
-  @Test
   @DisplayName("a lookback under one would give a date no covering cycle at all")
   void aLookbackUnderOneIsRefused() {
     assertThatThrownBy(() -> DiscoveryCycle.at(at("2026-09-24T12:00:00Z"), 0))

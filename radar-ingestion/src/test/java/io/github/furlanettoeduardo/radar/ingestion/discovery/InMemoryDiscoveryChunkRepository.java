@@ -73,7 +73,7 @@ final class InMemoryDiscoveryChunkRepository implements DiscoveryChunkRepository
   }
 
   @Override
-  public void recordAttempt(DiscoveryChunk chunk, Instant now) {
+  public void recordAttempt(DiscoveryChunk chunk) {
     Row row = rows.get(Key.of(chunk));
     if (row != null) {
       row.attempts++;

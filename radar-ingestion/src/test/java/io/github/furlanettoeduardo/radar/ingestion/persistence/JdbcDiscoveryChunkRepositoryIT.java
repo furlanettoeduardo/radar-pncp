@@ -43,4 +43,32 @@ class JdbcDiscoveryChunkRepositoryIT extends DiscoveryChunkRepositoryContract {
   protected DiscoveryChunkRepository repository() {
     return new JdbcDiscoveryChunkRepository(JdbcClient.create(dataSource));
   }
+
+  @org.junit.jupiter.api.Test
+  @DisplayName("a late attempt or failure from a duplicate run does not touch a completed chunk")
+  void aCompletedChunkIsNotRewrittenByALateRun() {
+    // A slow duplicate run can still be working a chunk another run has finished. Its attempt
+    // count and its failure would then sit on a row that succeeded, which is what the runbook's
+    // health query reads.
+    java.time.Instant now = java.time.Instant.parse("2026-09-24T12:00:00Z");
+    io.github.furlanettoeduardo.radar.ingestion.discovery.DiscoveryChunk chunk =
+        io.github.furlanettoeduardo.radar.ingestion.discovery.DiscoveryChunk.scheduled(
+            java.time.LocalDate.of(2026, 9, 24),
+            java.time.LocalDate.of(2026, 9, 23),
+            6,
+            io.github.furlanettoeduardo.radar.domain.common.BrazilianState.SP);
+    DiscoveryChunkRepository repository = repository();
+    repository.planIfAbsent(chunk, now);
+    repository.complete(chunk, now, 1, 1);
+
+    repository.recordAttempt(chunk);
+    repository.recordFailure(chunk, now, "a duplicate run lost its fetch");
+
+    org.assertj.core.api.Assertions.assertThat(
+            JdbcClient.create(dataSource)
+                .sql("SELECT attempts, last_failure FROM discovery_chunk")
+                .query((row, n) -> row.getInt("attempts") + "/" + row.getString("last_failure"))
+                .single())
+        .isEqualTo("0/null");
+  }
 }
