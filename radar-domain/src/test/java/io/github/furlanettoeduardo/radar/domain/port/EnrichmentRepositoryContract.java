@@ -22,7 +22,7 @@ public abstract class EnrichmentRepositoryContract {
   private static final EnrichmentKey KEY = EnrichmentKey.of("Aquisição de notebooks", 1);
 
   private static Classification classified(ProcurementSegment segment, double confidence) {
-    return new Classification(segment, Confidence.of(confidence), "claude-opus-5-5", AT);
+    return new Classification(segment, Confidence.of(confidence), "openai/gpt-oss-20b", AT);
   }
 
   /** A fresh, empty repository. */

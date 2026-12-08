@@ -103,36 +103,43 @@ radar:
     operation-deadline: 5m
     user-agent: "radar-pncp/0.1.0 (+https://github.com/furlanettoeduardo/radar-pncp)"
   enrichment:
-    # Off unless asked for: a clone without a key runs everything else, and starting the compose
-    # stack spends nothing. On without a key refuses to start. See ADR 0016.
+    # Off unless asked for: a clone without a provider runs everything else, and starting the
+    # compose stack spends nothing. On with a remote provider and no key refuses to start; a local
+    # Ollama needs no key. See ADR 0016 and ADR 0020.
     # The hourly schedule, "0 47 * * * *", can be overridden with RADAR_ENRICHMENT_CRON.
     enabled: ${RADAR_ENRICHMENT_ENABLED:false}
+    # Any OpenAI-compatible chat completions API, up to and including /v1. Groq by default; Ollama
+    # on a developer's machine is http://localhost:11434/v1, or http://host.docker.internal:11434/v1
+    # from a container. See ADR 0020.
+    base-url: ${RADAR_ENRICHMENT_BASE_URL:https://api.groq.com/openai/v1}
     # Read from the environment only, never written here. EnrichmentProperties never prints it.
-    api-key: ${ANTHROPIC_API_KEY:}
-    # The most capable current model by default. A property because the price differs by about
-    # forty times across the tiers: claude-haiku-5-5 is the cost lever, one variable away, and the
-    # provider drops the refusal fallback for it on its own. Choosing it is a quality decision this
-    # service does not make silently. See docs/configuration.md for the arithmetic.
-    model: ${RADAR_ENRICHMENT_MODEL:claude-opus-5-5}
-    # A fifteen-way classification of one sentence. Low effort is the documented fit for it.
-    effort: low
-    # One answer is a few dozen tokens of JSON; the rest is room for thinking, which counts against
-    # this ceiling on models where it cannot be turned off. An answer cut off here is a decline.
+    api-key: ${RADAR_ENRICHMENT_API_KEY:}
+    # Groq's cheapest listed model that holds a strict JSON schema (console.groq.com/docs, read
+    # 2026-12-08). For Ollama, a small local model such as llama3.2:3b.
+    model: ${RADAR_ENRICHMENT_MODEL:openai/gpt-oss-20b}
+    # json_schema where the model supports a strict schema (gpt-oss on Groq does); json_object
+    # where it only promises valid JSON, which is what most local models offer. The answer is
+    # checked either way.
+    response-format: ${RADAR_ENRICHMENT_RESPONSE_FORMAT:json_schema}
+    # Sent as reasoning_effort for reasoning models such as gpt-oss; blank for models without it.
+    # A fifteen-way classification of one sentence needs little.
+    reasoning-effort: ${RADAR_ENRICHMENT_REASONING_EFFORT:low}
+    # One answer is a few dozen tokens of JSON; the rest is room for reasoning, which counts against
+    # this ceiling. An answer cut off here is a failure, counted, and declined on the third.
     max-tokens: 2048
     # The cost ceiling: at most this many calls in any 24 hours, whatever they return. A GUESS,
-    # sized below the ~800 notices a day SP publishes (docs/configuration.md) so that the soonest to
-    # close are enriched first and the bill has a known upper bound. 0 pauses enrichment.
+    # sized below the ~800 notices a day SP publishes (docs/configuration.md), and inside Groq's free
+    # tier for gpt-oss-20b (1,000 requests and 200,000 tokens a day). 0 pauses enrichment.
     calls-per-day: ${RADAR_ENRICHMENT_CALLS_PER_DAY:200}
     # Per hourly run. 24 runs of 20 can ask for 480, so the ceiling above is what binds, and a run
     # never holds a database connection for long.
     batch-size: 20
-    # One call is a few seconds; a minute means something is wrong, and it is an outage.
+    # One call is a few seconds on Groq; a local model on a laptop can take longer. A minute means
+    # something is wrong, and it is an outage.
     timeout: 60s
-    # Retries of a rate limit, an overload, a server error or a broken connection, with exponential
-    # backoff and jitter from 2s. After the last one the run ends; the next one is an hour away.
+    # Retries of a rate limit, a server error or a broken connection, with exponential backoff and
+    # jitter from 2s. Groq's free tier answers 429 at its per-minute limits, so this is common.
     max-retries: 2
-    # Blank for the provider's own address. Tests point it at a stub.
-    base-url: ${RADAR_ENRICHMENT_BASE_URL:}
 
 server:
   port: ${SERVER_PORT:8081}

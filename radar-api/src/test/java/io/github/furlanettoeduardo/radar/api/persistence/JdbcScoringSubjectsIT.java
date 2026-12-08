@@ -57,7 +57,7 @@ class JdbcScoringSubjectsIT {
             """
             INSERT INTO enrichment (text_hash, prompt_version, segment, confidence, model,
                                     generated_at)
-            VALUES (:hash, :version, :segment, 0.9, 'claude-opus-5-5', :at)
+            VALUES (:hash, :version, :segment, 0.9, 'openai/gpt-oss-20b', :at)
             """)
         .param("hash", EnrichmentKey.of(text, version).textHash())
         .param("version", version)

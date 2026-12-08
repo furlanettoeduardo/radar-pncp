@@ -13,7 +13,7 @@ class EnrichmentScheduleTest {
 
   private static EnrichmentProperties properties(int batch, Duration timeout, int retries) {
     return new EnrichmentProperties(
-        true, "claude-opus-5-5", "low", 2048, 200, batch, timeout, retries, "", "");
+        true, "openai/gpt-oss-20b", 2048, 200, batch, timeout, retries, "", "", "", "");
   }
 
   @Test

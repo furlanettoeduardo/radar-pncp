@@ -62,7 +62,7 @@ class EnrichmentRunIT {
     registry.add("spring.datasource.password", POSTGRES::getPassword);
     registry.add("radar.consumer.enabled", () -> "false");
     registry.add("radar.enrichment.enabled", () -> "true");
-    registry.add("radar.enrichment.api-key", () -> "sk-test");
+    registry.add("radar.enrichment.api-key", () -> "gsk-test");
     registry.add("radar.enrichment.base-url", API::baseUrl);
     registry.add("radar.enrichment.max-retries", () -> "0");
   }
@@ -81,7 +81,7 @@ class EnrichmentRunIT {
             .build();
     new JdbcProcurementRepository(jdbc).insertIfAbsent(open);
     API.stubFor(
-        post(urlPathEqualTo("/v1/messages"))
+        post(urlPathEqualTo("/chat/completions"))
             .willReturn(
                 aResponse()
                     .withStatus(200)
@@ -89,19 +89,21 @@ class EnrichmentRunIT {
                     .withBody(
                         """
                         {
-                          "id": "msg_01", "type": "message", "role": "assistant",
-                          "model": "claude-opus-5-5",
-                          "content": [{"type": "text",
-                            "text": "{\\"segment\\": \\"IT_HARDWARE\\", \\"confidence\\": 0.95}"}],
-                          "stop_reason": "end_turn", "stop_sequence": null,
-                          "usage": {"input_tokens": 600, "output_tokens": 30}
+                          "id": "chatcmpl-01", "object": "chat.completion",
+                          "model": "openai/gpt-oss-20b",
+                          "choices": [{"index": 0, "finish_reason": "stop",
+                            "message": {"role": "assistant",
+                              "content": "{\\"segment\\": \\"IT_HARDWARE\\", \\"confidence\\": 0.95}"}}],
+                          "usage": {"prompt_tokens": 600, "completion_tokens": 30}
                         }
                         """)));
 
     EnrichmentReport report = job.run();
 
     assertThat(report.classified()).isEqualTo(1);
-    assertThat(new JdbcEnrichmentRepository(jdbc).find(EnrichmentKey.of(TEXT, 1)))
+    assertThat(
+            new JdbcEnrichmentRepository(jdbc)
+                .find(EnrichmentKey.of(TEXT, ChatCompletionsEnrichmentProvider.PROMPT_VERSION)))
         .hasValueSatisfying(
             kept -> assertThat(kept.segment()).isEqualTo(ProcurementSegment.IT_HARDWARE));
     assertThat(jdbc.sql("SELECT count(*) FROM enrichment_call").query(Integer.class).single())
