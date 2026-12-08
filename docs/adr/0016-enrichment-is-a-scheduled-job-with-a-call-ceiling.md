@@ -6,6 +6,11 @@ decision-makers: Eduardo Furlanetto
 
 # Enrichment is a scheduled job, with a ceiling on calls, over plain HTTP
 
+> **The provider and the model are superseded by
+> [ADR 0020](0020-enrichment-runs-on-open-models-groq-or-ollama.md):** enrichment runs on open
+> models, Groq in production and Ollama locally, over the OpenAI-compatible chat completions API.
+> The job, the outcomes, the ceiling and the measurement that rejected a client library stand.
+
 ## Context and Problem Statement
 
 Stage 05 classifies each procurement's object description into the closed segment vocabulary of

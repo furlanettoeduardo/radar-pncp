@@ -80,7 +80,7 @@ class JdbcEnrichmentRepositoryIT extends EnrichmentRepositoryContract {
 
   private static Classification classified() {
     return new Classification(
-        ProcurementSegment.IT_HARDWARE, Confidence.of(0.9), "claude-opus-5-5", NOW);
+        ProcurementSegment.IT_HARDWARE, Confidence.of(0.9), "openai/gpt-oss-20b", NOW);
   }
 
   @Test

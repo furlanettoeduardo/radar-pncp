@@ -72,7 +72,7 @@ class SchemaConstraintsIT {
             """
             INSERT INTO enrichment (
               text_hash, prompt_version, segment, confidence, model, generated_at)
-            VALUES (:hash, :version, :segment, :confidence, 'claude-opus-5-5', :now)
+            VALUES (:hash, :version, :segment, :confidence, 'openai/gpt-oss-20b', :now)
             """)
         .param("hash", hash)
         .param("version", version)

@@ -7,7 +7,7 @@ Two Spring Boot services, one t3.micro, inside the AWS free tier. The constraint
 every dependency and every AWS service in this repository had to earn its place in 1 GB of RAM.
 
 > **Status: complete, ready to deploy.** Notices are discovered from PNCP, published to SQS and
-> stored in PostgreSQL without losing a day quietly. An hourly job asks Claude which of fifteen
+> stored in PostgreSQL without losing a day quietly. An hourly job asks an open model on Groq which of fifteen
 > segments each open notice belongs to, within a ceiling on calls, and an hourly matching run scores
 > every open notice against every company's search profile. Companies manage their profiles and read
 > their matches, with the reasons behind each score, through a REST API authenticated with
@@ -74,10 +74,15 @@ Once the stack is up:
 | <http://localhost:8081/actuator/info> | radar-ingestion |
 | `localhost:5432`, database `radar`, user `radar` | PostgreSQL |
 
-To try enrichment locally, export `ANTHROPIC_API_KEY` and `RADAR_ENRICHMENT_ENABLED=true` and add
-them to the `radar-ingestion` environment; every call counts against your key, at most
-`RADAR_ENRICHMENT_CALLS_PER_DAY` (200) in any 24 hours. See the
-[runbook](docs/runbook.md#enrichment).
+To try enrichment locally, run [Ollama](https://ollama.com) on the host, pull a small model, and
+switch it on; the compose file points radar-ingestion at the host's Ollama by default:
+
+```bash
+ollama pull llama3.2:3b
+RADAR_ENRICHMENT_ENABLED=true docker compose up
+```
+
+For Groq instead, see the [runbook](docs/runbook.md#enrichment).
 
 Only `health` and `info` are exposed. Any other actuator endpoint returns 404 by design, and a
 test asserts it.

@@ -154,9 +154,10 @@ The hourly job that classifies open procurements with a model. The design is in
 
 | To | Set | Effect |
 | --- | --- | --- |
-| Turn it on | `RADAR_ENRICHMENT_ENABLED=true` and `ANTHROPIC_API_KEY` | Starts at the next `:47`. Without a key the service refuses to start, on purpose. |
+| Turn it on, against Groq | `RADAR_ENRICHMENT_ENABLED=true` and `RADAR_ENRICHMENT_API_KEY` | Starts at the next `:47`. Without a key the service refuses to start, on purpose. |
+| Turn it on, against a local Ollama | `RADAR_ENRICHMENT_ENABLED=true`, `RADAR_ENRICHMENT_BASE_URL=http://localhost:11434/v1`, `RADAR_ENRICHMENT_MODEL=llama3.2:3b`, `RADAR_ENRICHMENT_RESPONSE_FORMAT=json_object`, `RADAR_ENRICHMENT_REASONING_EFFORT=` | No key needed. The compose file sets these by default for the host's Ollama. |
 | Pause it without a deploy of code | `RADAR_ENRICHMENT_CALLS_PER_DAY=0` | Every run stops at its first candidate with `budget spent`. Nothing is lost; candidates stay pending. |
-| Cut the cost about forty times | `RADAR_ENRICHMENT_MODEL=claude-haiku-5-5` | Every later call goes to Haiku. Answers already kept stay; they are keyed by text and prompt, not by model. |
+| Change the model | `RADAR_ENRICHMENT_MODEL` | Every later call goes to it. Answers already kept stay; they are keyed by text and prompt, not by model. |
 | Change when it runs | `RADAR_ENRICHMENT_CRON` | A Spring cron, in Brasilia time. |
 
 The worst case per day is `calls-per-day` calls, whatever they return. Read the actual spend off
@@ -202,7 +203,7 @@ SELECT reason, count(*) FROM enrichment_decline GROUP BY reason ORDER BY count(*
 - **One refused text**: delete its row from `enrichment_decline`. It becomes a candidate again at
   the next run, if its notice is still open.
 - **Everything, after changing the prompt or the answer format**: raise
-  `ClaudeEnrichmentProvider.PROMPT_VERSION` in the same change. Answers under the old version stop
+  `ChatCompletionsEnrichmentProvider.PROMPT_VERSION` in the same change. Answers under the old version stop
   being cache hits and are asked again, soonest to close first, within the ceiling. Old rows are
   kept and cost nothing; they are what a comparison between prompts would read.
 

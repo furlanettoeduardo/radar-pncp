@@ -20,7 +20,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -32,54 +31,49 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
 /**
- * Classifies a notice text with Claude, over the Messages API.
+ * Classifies a notice text with an open model, over an OpenAI-compatible chat completions API:
+ * Groq's in production, Ollama's on a developer's machine. The wire format is the same; only the
+ * address, the key and the answer format differ. See ADR 0020.
  *
- * <p><b>Plain HTTP, not the provider's SDK, and measured into that choice.</b> The official Java
- * SDK was the first implementation. Measured in the compose stack, it took radar-ingestion from 193
- * MiB to about 216 MiB with enrichment switched off, because its Kotlin runtime and Jackson Kotlin
- * module load with Spring's own mapper, and to about 241 MiB with enrichment running: both JVMs at
- * 396 MiB against a 400 MiB ceiling. CLAUDE.md says to reject a dependency that needs more and say
- * so. This class does with Spring's {@link RestClient}, already on the classpath for PNCP, and
- * Resilience4j, already there for the same reason, what the SDK did for this one call. See ADR 0016
- * and docs/configuration.md.
+ * <p><b>Plain HTTP, no client library.</b> Spring's {@link RestClient}, already on the classpath
+ * for PNCP, and Resilience4j, already there for the same reason, do what this one call needs. A
+ * provider SDK was measured into the heap once and rejected (ADR 0016).
  *
- * <p><b>The answer is constrained, then checked anyway.</b> Structured output makes the model
- * answer in a JSON schema whose segment is the closed vocabulary (ADR 0004). The confidence range
- * is not something the schema can promise, and an answer cut off by the token limit parses into
- * nothing, so each is checked here.
+ * <p><b>The answer is constrained where the model allows it, then checked anyway.</b> With {@code
+ * json_schema} the provider holds the model to a strict schema whose segment is the closed
+ * vocabulary (ADR 0004); with {@code json_object}, for models that only promise valid JSON, the
+ * prompt spells the shape out. Either way the segment, the range of the confidence and a truncated
+ * answer are checked here.
  *
- * <p><b>Three piles.</b> A refusal is {@link EnrichmentOutcome.Declined}: the model looked at this
- * text and will refuse it again. A truncated answer, an answer outside the schema or the range, and
- * a request rejected for its content (400, 413, 422) are {@link EnrichmentOutcome.Failed}: that may
- * be the text, or it may be this service's own configuration, so it is counted against the text and
- * becomes a decline only when it keeps happening. Everything else is {@link
- * EnrichmentOutcome.Unavailable}: a wrong key, permission or model id, a rate limit, an overload, a
- * network failure, a reply that is not a message. None of those is about the text.
+ * <p><b>Three piles.</b> An answer the provider filtered for content is {@link
+ * EnrichmentOutcome.Declined}: it will be filtered again. A truncated answer, an answer outside the
+ * schema or the range, and a request rejected for its content (400, 413, 422) are {@link
+ * EnrichmentOutcome.Failed}: that may be the text, or it may be this service's configuration, so it
+ * is counted against the text and becomes a decline only when it keeps happening. Everything else
+ * is {@link EnrichmentOutcome.Unavailable}: a wrong key or model id, a rate limit, a server error,
+ * a network failure, a reply that is not a completion. None of those is about the text.
  *
- * <p><b>Retries.</b> A rate limit, an overload, a server error or a broken connection is retried
- * {@code max-retries} times with exponential backoff and jitter, from two seconds. Nothing else is:
- * asking again with the same request gets the same rejection.
- *
- * <p><b>Refusal fallback.</b> Opus and Sonnet requests carry the provider's server side fallback,
- * so a refusal by their safety classifiers is retried on another model by the API itself rather
- * than becoming a decline. Haiku has no fallback, and a request asking for one would be rejected.
+ * <p><b>Retries.</b> A rate limit, a server error or a broken connection is retried {@code
+ * max-retries} times with exponential backoff and jitter, from two seconds. Groq's free tier
+ * answers 429 when its per-minute limits are reached, so this is the common case, not a rare one.
  */
-public final class ClaudeEnrichmentProvider implements EnrichmentProvider {
+public final class ChatCompletionsEnrichmentProvider implements EnrichmentProvider {
 
-  private static final Logger LOG = LoggerFactory.getLogger(ClaudeEnrichmentProvider.class);
+  private static final Logger LOG =
+      LoggerFactory.getLogger(ChatCompletionsEnrichmentProvider.class);
 
-  static final String DEFAULT_BASE_URL = "https://api.anthropic.com";
-  static final String API_VERSION = "2026-10-21";
-  static final String FALLBACK_BETA = "server-side-fallback-2026-07-01";
   private static final Duration RETRY_BASE = Duration.ofSeconds(2);
   private static final Set<Integer> REJECTED_FOR_CONTENT = Set.of(400, 413, 422);
   private static final ObjectMapper JSON = new ObjectMapper();
+  private static final Set<String> SEGMENTS =
+      Arrays.stream(ProcurementSegment.values()).map(Enum::name).collect(Collectors.toSet());
 
   /**
    * Raised whenever {@link #SYSTEM_PROMPT} or the answer schema changes. Every classification kept
    * under an older version stops being a cache hit, because it answered a different question.
+   * Version 2 is the move to open models and the answer shape spelled out in the prompt.
    */
-  static final int PROMPT_VERSION = 1;
+  static final int PROMPT_VERSION = 2;
 
   static final String SYSTEM_PROMPT =
       """
@@ -109,6 +103,9 @@ public final class ClaudeEnrichmentProvider implements EnrichmentProvider {
 
       When a notice buys several things, choose the segment of the main object. When the text is
       too vague to tell, answer OTHER with a low confidence rather than guessing.
+
+      Respond with only a JSON object, and nothing before or after it:
+      {"segment": "<one of the segment names above>", "confidence": <a number from 0 to 1>}
       """;
 
   private static final JsonNode ANSWER_SCHEMA = answerSchema();
@@ -119,22 +116,22 @@ public final class ClaudeEnrichmentProvider implements EnrichmentProvider {
   private final Retry retry;
   private final Counter inputTokens;
   private final Counter outputTokens;
-  private final Counter cacheReadTokens;
-  private final Counter cacheWriteTokens;
 
-  public ClaudeEnrichmentProvider(
+  public ChatCompletionsEnrichmentProvider(
       EnrichmentProperties properties, Clock clock, MeterRegistry meters) {
     this(properties, clock, meters, RETRY_BASE);
   }
 
-  ClaudeEnrichmentProvider(
+  ChatCompletionsEnrichmentProvider(
       EnrichmentProperties properties, Clock clock, MeterRegistry meters, Duration retryBase) {
     this.properties = Objects.requireNonNull(properties, "a provider needs its properties");
     this.clock = Objects.requireNonNull(clock, "a provider needs a clock");
     Objects.requireNonNull(meters, "a provider needs somewhere to count tokens");
-    if (!properties.hasApiKey()) {
+    if (properties.needsApiKey() && !properties.hasApiKey()) {
       throw new IllegalStateException(
-          "radar.enrichment.enabled is true but no API key is configured; set ANTHROPIC_API_KEY"
+          "radar.enrichment.enabled is true and "
+              + properties.baseUrl()
+              + " is a remote provider, but no API key is configured; set RADAR_ENRICHMENT_API_KEY"
               + " or turn enrichment off with RADAR_ENRICHMENT_ENABLED=false");
     }
 
@@ -147,13 +144,12 @@ public final class ClaudeEnrichmentProvider implements EnrichmentProvider {
             .build();
     JdkClientHttpRequestFactory requests = new JdkClientHttpRequestFactory(client);
     requests.setReadTimeout(properties.timeout());
-    this.http =
-        RestClient.builder()
-            .requestFactory(requests)
-            .baseUrl(properties.baseUrl().isEmpty() ? DEFAULT_BASE_URL : properties.baseUrl())
-            .defaultHeader("x-api-key", properties.apiKey())
-            .defaultHeader("anthropic-version", API_VERSION)
-            .build();
+    RestClient.Builder builder =
+        RestClient.builder().requestFactory(requests).baseUrl(properties.baseUrl());
+    if (properties.hasApiKey()) {
+      builder.defaultHeader("Authorization", "Bearer " + properties.apiKey());
+    }
+    this.http = builder.build();
     this.retry =
         Retry.of(
             "model-provider",
@@ -165,8 +161,6 @@ public final class ClaudeEnrichmentProvider implements EnrichmentProvider {
 
     this.inputTokens = tokens(meters, "input");
     this.outputTokens = tokens(meters, "output");
-    this.cacheReadTokens = tokens(meters, "cache_read");
-    this.cacheWriteTokens = tokens(meters, "cache_write");
   }
 
   private static Counter tokens(MeterRegistry meters, String kind) {
@@ -209,14 +203,8 @@ public final class ClaudeEnrichmentProvider implements EnrichmentProvider {
     try {
       String reply =
           http.post()
-              .uri("/v1/messages")
+              .uri("/chat/completions")
               .contentType(MediaType.APPLICATION_JSON)
-              .headers(
-                  headers -> {
-                    if (supportsRefusalFallback(properties.model())) {
-                      headers.add("anthropic-beta", FALLBACK_BETA);
-                    }
-                  })
               .body(request)
               .retrieve()
               .body(String.class);
@@ -240,18 +228,25 @@ public final class ClaudeEnrichmentProvider implements EnrichmentProvider {
     ObjectNode request = JSON.createObjectNode();
     request.put("model", properties.model());
     request.put("max_tokens", properties.maxTokens());
-    request.put("system", SYSTEM_PROMPT);
+    // A classification should not depend on the draw.
+    request.put("temperature", 0);
     ArrayNode messages = request.putArray("messages");
+    ObjectNode system = messages.addObject();
+    system.put("role", "system");
+    system.put("content", SYSTEM_PROMPT);
     ObjectNode user = messages.addObject();
     user.put("role", "user");
     user.put("content", "Object description:\n" + objectDescription);
-    ObjectNode output = request.putObject("output_config");
-    output.put("effort", properties.effort());
-    ObjectNode format = output.putObject("format");
-    format.put("type", "json_schema");
-    format.set("schema", ANSWER_SCHEMA);
-    if (supportsRefusalFallback(properties.model())) {
-      request.put("fallbacks", "default");
+    ObjectNode format = request.putObject("response_format");
+    format.put("type", properties.responseFormat());
+    if (properties.responseFormat().equals("json_schema")) {
+      ObjectNode schema = format.putObject("json_schema");
+      schema.put("name", "procurement_segment");
+      schema.put("strict", true);
+      schema.set("schema", ANSWER_SCHEMA);
+    }
+    if (!properties.reasoningEffort().isEmpty()) {
+      request.put("reasoning_effort", properties.reasoningEffort());
     }
     return request.toString();
   }
@@ -273,58 +268,43 @@ public final class ClaudeEnrichmentProvider implements EnrichmentProvider {
     return schema;
   }
 
-  /** Haiku has no server side refusal fallback, and a request asking for one is rejected. */
-  static boolean supportsRefusalFallback(String model) {
-    return !model.startsWith("claude-haiku");
-  }
-
   private EnrichmentOutcome read(String reply) {
-    JsonNode message;
+    JsonNode completion;
     try {
-      message = JSON.readTree(reply);
+      completion = JSON.readTree(reply);
     } catch (JsonProcessingException notJson) {
-      return new EnrichmentOutcome.Unavailable("the reply was not a message");
+      return new EnrichmentOutcome.Unavailable("the reply was not a completion");
     }
-    if (message == null
-        || !message.path("content").isArray()
-        || !message.path("usage").isObject()) {
+    if (completion == null || !completion.path("choices").isArray()) {
       // The envelope itself is wrong: that is the provider's reply, not the model's answer.
-      return new EnrichmentOutcome.Unavailable("the reply was not a message");
+      return new EnrichmentOutcome.Unavailable("the reply was not a completion");
     }
-    count(message.path("usage"));
+    count(completion.path("usage"));
 
-    String stop = message.path("stop_reason").asText("");
-    if (stop.equals("refusal")) {
-      return new EnrichmentOutcome.Declined("the model refused to classify the text");
+    JsonNode choice = completion.path("choices").path(0);
+    if (choice.isMissingNode()) {
+      return new EnrichmentOutcome.Failed("the reply had no answer in it");
     }
-    if (!stop.isEmpty() && !stop.equals("end_turn")) {
-      return new EnrichmentOutcome.Failed("the answer ended early: " + stop);
+    String finish = choice.path("finish_reason").asText("");
+    if (finish.equals("content_filter")) {
+      return new EnrichmentOutcome.Declined("the provider filtered the answer");
     }
-    Optional<String> text = textOf(message.path("content"));
-    if (text.isEmpty()) {
+    if (!finish.isEmpty() && !finish.equals("stop")) {
+      return new EnrichmentOutcome.Failed("the answer ended early: " + finish);
+    }
+    JsonNode content = choice.path("message").path("content");
+    if (!content.isTextual() || content.asText().isBlank()) {
       return new EnrichmentOutcome.Failed("the answer had no text");
     }
-    return answered(text.get(), message.path("model").asText(properties.model()));
+    return answered(content.asText(), completion.path("model").asText(properties.model()));
   }
-
-  private static Optional<String> textOf(JsonNode content) {
-    for (JsonNode block : content) {
-      if (block.path("type").asText().equals("text") && block.path("text").isTextual()) {
-        return Optional.of(block.path("text").asText());
-      }
-    }
-    return Optional.empty();
-  }
-
-  private static final Set<String> SEGMENTS =
-      Arrays.stream(ProcurementSegment.values()).map(Enum::name).collect(Collectors.toSet());
 
   private EnrichmentOutcome answered(String text, String model) {
     JsonNode answer;
     try {
       answer = JSON.readTree(text);
     } catch (JsonProcessingException unreadable) {
-      return new EnrichmentOutcome.Failed("the answer did not match the schema");
+      return new EnrichmentOutcome.Failed("the answer was not JSON");
     }
     JsonNode segment = answer == null ? null : answer.get("segment");
     JsonNode confidence = answer == null ? null : answer.get("confidence");
@@ -347,13 +327,11 @@ public final class ClaudeEnrichmentProvider implements EnrichmentProvider {
   }
 
   private void count(JsonNode usage) {
-    inputTokens.increment(usage.path("input_tokens").asLong(0));
-    outputTokens.increment(usage.path("output_tokens").asLong(0));
-    cacheReadTokens.increment(usage.path("cache_read_input_tokens").asLong(0));
-    cacheWriteTokens.increment(usage.path("cache_creation_input_tokens").asLong(0));
+    inputTokens.increment(usage.path("prompt_tokens").asLong(0));
+    outputTokens.increment(usage.path("completion_tokens").asLong(0));
   }
 
-  /** A failure worth asking again: rate limited, overloaded, a server error, or unreachable. */
+  /** A failure worth asking again: rate limited, a server error, or unreachable. */
   private static final class TransientCall extends RuntimeException {
     TransientCall(String reason) {
       super(reason, null, false, false);

@@ -77,7 +77,7 @@ variable "secrets_version" {
 
 variable "enrichment_enabled" {
   type        = bool
-  description = "Turn LLM enrichment on. Needs the /radar-pncp/anthropic-api-key parameter set by hand first."
+  description = "Turn LLM enrichment on, against Groq. Needs the /radar-pncp/groq-api-key parameter set by hand first."
   default     = false
 }
 
@@ -94,11 +94,11 @@ variable "enrichment_calls_per_day" {
 
 variable "enrichment_model" {
   type        = string
-  description = "The model enrichment asks. claude-haiku-5-5 is the cost lever; see ADR 0016."
-  default     = "claude-opus-5-5"
+  description = "The Groq model enrichment asks. See ADR 0020."
+  default     = "openai/gpt-oss-20b"
 
   validation {
-    condition     = can(regex("^[a-z0-9-]+$", var.enrichment_model))
-    error_message = "enrichment_model must be a model id: lower case letters, digits and hyphens."
+    condition     = can(regex("^[a-z0-9][a-z0-9._/-]*$", var.enrichment_model))
+    error_message = "enrichment_model must be a model id: lower case letters, digits, dots, slashes and hyphens."
   }
 }

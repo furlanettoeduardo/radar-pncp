@@ -28,5 +28,5 @@ resource "aws_ssm_parameter" "admin_token" {
 }
 
 # The model provider key is not Terraform's to know. It is put by hand, once, with
-#   aws ssm put-parameter --name /radar-pncp/anthropic-api-key --type SecureString --value ...
+#   aws ssm put-parameter --name /radar-pncp/groq-api-key --type SecureString --value ...
 # and only read at boot, by name, when enrichment_enabled is true.

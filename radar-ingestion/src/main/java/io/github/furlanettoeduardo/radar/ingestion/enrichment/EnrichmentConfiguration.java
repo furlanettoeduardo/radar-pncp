@@ -22,8 +22,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <p>Off by default. A clone without an API key runs everything else, starting the compose stack
  * spends nothing, and nothing of enrichment is in the heap of an instance that will never call it.
  *
- * <p>On without a key fails at startup. The alternative is a service that starts healthy and then
- * answers every hourly run with a 401, which is a failure nobody is looking at.
+ * <p>On with a remote provider and no key fails at startup; a local Ollama needs none. The
+ * alternative is a service that starts healthy and then answers every hourly run with a 401, which
+ * is a failure nobody is looking at.
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "radar.enrichment", name = "enabled", havingValue = "true")
@@ -33,7 +34,7 @@ public class EnrichmentConfiguration {
   @Bean
   EnrichmentProvider enrichmentProvider(
       EnrichmentProperties properties, Clock clock, MeterRegistry meters) {
-    return new ClaudeEnrichmentProvider(properties, clock, meters);
+    return new ChatCompletionsEnrichmentProvider(properties, clock, meters);
   }
 
   @Bean

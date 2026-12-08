@@ -47,11 +47,11 @@ changes a bill. Read the plan before applying it.
    terraform apply tfplan
    ```
 5. **Confirm the alarm subscription** from the email AWS sends, or no alarm reaches anyone.
-6. **Enrichment, optionally.** Put the model key by hand, then set `enrichment_enabled = true` and
+6. **Enrichment, optionally, against Groq.** Put the Groq key by hand, then set `enrichment_enabled = true` and
    apply again:
    ```bash
    aws ssm put-parameter --region us-east-1 --type SecureString \
-     --name /radar-pncp/anthropic-api-key --value "<key>"
+     --name /radar-pncp/groq-api-key --value "<key>"
    ```
 
 The instance installs Docker on first boot, pulls the two images from GHCR, and starts them under

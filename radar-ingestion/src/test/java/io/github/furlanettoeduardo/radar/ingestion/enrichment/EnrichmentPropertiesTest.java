@@ -13,7 +13,7 @@ class EnrichmentPropertiesTest {
   private static EnrichmentProperties with(
       String model, long maxTokens, int callsPerDay, int batch, Duration timeout, int retries) {
     return new EnrichmentProperties(
-        true, model, "low", maxTokens, callsPerDay, batch, timeout, retries, null, null);
+        true, model, maxTokens, callsPerDay, batch, timeout, retries, null, null, null, null);
   }
 
   private static final Duration MINUTE = Duration.ofMinutes(1);
@@ -57,12 +57,66 @@ class EnrichmentPropertiesTest {
   }
 
   @Test
-  @DisplayName("an absent address or key reads as blank, never as null")
+  @DisplayName("an absent key reads as blank, never as null, and is never printed")
   void absentValuesReadAsBlank() {
     EnrichmentProperties properties = with("m", 2048, 200, 20, MINUTE, 2);
 
-    assertThat(properties.baseUrl()).isEmpty();
     assertThat(properties.hasApiKey()).isFalse();
     assertThat(properties.toString()).contains("apiKey=(not set)");
+  }
+
+  @Test
+  @DisplayName("Groq's endpoint, a strict schema and low reasoning effort are the defaults")
+  void theDefaultsAreGroqs() {
+    EnrichmentProperties properties = with("m", 2048, 200, 20, MINUTE, 2);
+
+    assertThat(properties.baseUrl()).isEqualTo("https://api.groq.com/openai/v1");
+    assertThat(properties.responseFormat()).isEqualTo("json_schema");
+  }
+
+  @Test
+  @DisplayName("an answer format other than a schema or JSON mode is refused")
+  void anUnknownResponseFormatIsRefused() {
+    assertThatThrownBy(
+            () ->
+                new EnrichmentProperties(
+                    true, "m", 2048, 200, 20, MINUTE, 2, null, null, "xml", null))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Test
+  @DisplayName("a key is needed for a remote provider, never for one on this machine")
+  void aKeyIsNeededOnlyRemotely() {
+    assertThat(
+            new EnrichmentProperties(
+                    true,
+                    "m",
+                    2048,
+                    200,
+                    20,
+                    MINUTE,
+                    2,
+                    "http://localhost:11434/v1",
+                    "",
+                    null,
+                    null)
+                .needsApiKey())
+        .isFalse();
+    assertThat(
+            new EnrichmentProperties(
+                    true,
+                    "m",
+                    2048,
+                    200,
+                    20,
+                    MINUTE,
+                    2,
+                    "http://host.docker.internal:11434/v1",
+                    "",
+                    null,
+                    null)
+                .needsApiKey())
+        .isFalse();
+    assertThat(with("m", 2048, 200, 20, MINUTE, 2).needsApiKey()).isTrue();
   }
 }

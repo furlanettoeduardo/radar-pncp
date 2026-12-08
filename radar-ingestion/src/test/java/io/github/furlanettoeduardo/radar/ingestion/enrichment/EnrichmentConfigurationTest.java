@@ -33,8 +33,7 @@ class EnrichmentConfigurationTest {
           .withBean(Clock.class, Clock::systemUTC)
           .withBean(MeterRegistry.class, SimpleMeterRegistry::new)
           .withPropertyValues(
-              "radar.enrichment.model=claude-opus-5-5",
-              "radar.enrichment.effort=low",
+              "radar.enrichment.model=openai/gpt-oss-20b",
               "radar.enrichment.max-tokens=2048",
               "radar.enrichment.calls-per-day=200",
               "radar.enrichment.batch-size=20",
@@ -62,7 +61,7 @@ class EnrichmentConfigurationTest {
               assertThat(started).hasNotFailed();
               assertThat(started)
                   .getBean(EnrichmentProvider.class)
-                  .isInstanceOf(ClaudeEnrichmentProvider.class);
+                  .isInstanceOf(ChatCompletionsEnrichmentProvider.class);
               assertThat(started).hasSingleBean(EnrichmentBudget.class);
               assertThat(started).hasSingleBean(EnrichmentSchedule.class);
             });
@@ -85,5 +84,17 @@ class EnrichmentConfigurationTest {
             started ->
                 assertThat(started.getBean(EnrichmentProperties.class).toString())
                     .doesNotContain("sk-secret"));
+  }
+
+  @Test
+  @DisplayName("on with a local Ollama and no key, it starts: a model on this machine needs none")
+  void onWithALocalModelNeedsNoKey() {
+    context
+        .withPropertyValues(
+            "radar.enrichment.enabled=true",
+            "radar.enrichment.api-key=",
+            "radar.enrichment.base-url=http://localhost:11434/v1",
+            "radar.enrichment.response-format=json_object")
+        .run(started -> assertThat(started).hasNotFailed());
   }
 }

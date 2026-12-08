@@ -22,7 +22,7 @@ class EnrichmentTest {
       new Classification(
           ProcurementSegment.EDUCATION_AND_TEACHING_MATERIALS,
           Confidence.of(0.8),
-          "claude-opus-5-5",
+          "openai/gpt-oss-20b",
           Instant.parse("2026-12-08T12:00:00Z"));
 
   @Test
