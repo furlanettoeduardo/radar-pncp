@@ -337,39 +337,39 @@ What a model call costs, and what stops the bill from growing. The design is in
 
 | Property | Value | Status | Why |
 | --- | --- | --- | --- |
-| `enabled` | **`false`** | **Load-bearing default** | Off unless asked for: a clone without a key runs everything else, and starting the compose stack spends nothing. On without `ANTHROPIC_API_KEY` **refuses to start** rather than answering every hourly run with a 401. `EnrichmentConfigurationTest` pins both. |
-| `model` | `claude-opus-5-5` | **Default, and the cost lever** | The most capable current model. `RADAR_ENRICHMENT_MODEL=claude-haiku-5-5` costs about forty times less per call (arithmetic below); whether its classifications are good enough is a quality decision, not made silently here. The refusal fallback is dropped for Haiku automatically, since it has none. |
-| `effort` | `low` | **Reasoned** | A fifteen-way classification of one sentence. Low is the documented fit for classification. |
-| `max-tokens` | `2048` | **Reasoned** | The answer is a few dozen tokens of JSON. The rest is room for thinking, which cannot be turned off on the default model and counts against this. An answer cut off here is a decline, counted, and visible on `radar.enrichment.outcome{outcome="declined"}`. |
-| `calls-per-day` | `200` | **Guess, bounded by arithmetic** | At most this many calls in **any 24 hours**, attempted, whatever they return. A rolling window, not a calendar day, so it cannot be spent twice across midnight. Below the intake on purpose: the soonest-to-close notices go first, and the worst-case bill is a known number. `0` pauses enrichment without a deploy. |
+| `enabled` | **`false`** | **Load-bearing default** | Off unless asked for: a clone without a provider runs everything else, and starting the compose stack spends nothing. On against a remote provider without `RADAR_ENRICHMENT_API_KEY` **refuses to start** rather than answering every hourly run with a 401; a local Ollama needs no key. `EnrichmentConfigurationTest` pins all three. |
+| `base-url` | Groq's, `https://api.groq.com/openai/v1` | **Product decision** | Any OpenAI-compatible chat completions API. Groq in production; Ollama locally at `http://localhost:11434/v1`. No Anthropic model is used; see [ADR 0020](adr/0020-enrichment-runs-on-open-models-groq-or-ollama.md). |
+| `model` | `openai/gpt-oss-20b` | **Read from Groq's docs, 2026-12-08** | Groq's cheapest listed production model that holds a strict JSON schema: $0.17 per million input tokens, $0.36 per million output. Locally, a small model such as `llama3.2:3b`. |
+| `response-format` | `json_schema` | **Reasoned** | Where the model supports a strict schema the provider holds it to the vocabulary. `json_object` for models that only promise valid JSON, most local ones; the prompt spells the shape out and the answer is checked either way. |
+| `reasoning-effort` | `low` | **Reasoned** | Sent as `reasoning_effort` to reasoning models such as gpt-oss. A fifteen-way classification of one sentence needs little. Blank for models without it. |
+| `max-tokens` | `2048` | **Reasoned** | The answer is a few dozen tokens of JSON; the rest is room for reasoning, which counts against this. An answer cut off here is a failure, counted, and declined on the third. |
+| `calls-per-day` | `200` | **Guess, bounded by arithmetic** | At most this many calls in **any 24 hours**, attempted, whatever they return. A rolling window, not a calendar day, so it cannot be spent twice across midnight. Below the intake on purpose, and inside Groq's free tier for the default model (below). `0` pauses enrichment without a deploy. |
 | `batch-size` | `20` | **Reasoned** | Per hourly run. 24 runs of 20 could ask for 480, so the ceiling above is what binds, and a run never holds a connection for long. |
-| `timeout` | `60s` | **Guess** | One classification is expected in seconds. A minute is an outage, and the run stops. |
-| `max-retries` | `2` | **Reasoned** | 429, 5xx, 529 and a broken connection are retried with exponential backoff and jitter from 2s, so a call takes at most three attempts. A 400, 413 or 422 is not retried: the same request gets the same answer. After the last attempt the run ends; the next one is an hour away, and nothing is lost meanwhile. |
+| `timeout` | `60s` | **Guess** | Seconds on Groq; a local model on a laptop can take longer. A minute is an outage, and the run stops. |
+| `max-retries` | `2` | **Reasoned** | 429, 5xx and a broken connection are retried with exponential backoff and jitter from 2s, so a call takes at most three attempts. Groq's free tier answers 429 at its per-minute limits, so this is common. A 400, 413 or 422 is not retried: the same request gets the same answer. |
 | schedule | hourly at `:47` | **Reasoned** | Thirty minutes from discovery's `:17`, so the two never compete for the five connections. |
 
-### What the ceiling costs, and what Haiku would
+### What the ceiling costs
 
 **Estimated, not measured.** No production call has been made yet; `radar.enrichment.tokens` will
 replace these figures with readings. A call is about 700 input tokens (the system prompt with the
-fifteen segments, the schema, the text) and, at low effort, up to roughly 200 output tokens
-including thinking.
+fifteen segments, the schema, the text) and, at low reasoning effort, up to roughly 200 output
+tokens.
 
-| Model | Per call | At the 200 ceiling | All ~800 notices a day |
-| --- | --- | --- | --- |
-| `claude-opus-5-5` ($4 / $20 per MTok) | ~$0.007 | ~$1.40 a day, ~$42 a month | ~$5.60 a day |
-| `claude-haiku-5-5` ($0.10 / $0.50 per MTok) | ~$0.0002 | ~$0.03 a day, ~$1 a month | ~$0.14 a day |
+| Where | Per call | At the 200 ceiling |
+| --- | --- | --- |
+| Groq free tier, `openai/gpt-oss-20b` | nothing | about 180,000 tokens a day, inside its 200,000 tokens and 1,000 requests a day |
+| Groq paid, `openai/gpt-oss-20b` ($0.17 / $0.36 per MTok) | ~$0.0002 | ~$0.04 a day, ~$1.20 a month |
+| Ollama, on a developer's machine | nothing but the machine's time | not a production option: the t3.micro has no memory for a model |
+
+Groq's free tier also limits a minute: 30 requests and 8,000 tokens for this model, so a run of
+20 calls at about 900 tokens can meet the token limit within the minute. Those calls answer 429
+and are retried with backoff, and a run that still cannot finish stops and leaves the rest for the
+next hour. The limits were read from console.groq.com/docs/rate-limits on 2026-12-08 and are
+Groq's to change; the account's own limits page is the authority.
 
 The intake figure is the measured page volume for SP at 10 notices a page (see the PNCP section),
 before deduplicating identical texts, which only lowers it.
-
-### Considered and not done
-
-- **Prompt caching.** The system prompt is about 550 tokens, below the minimum cacheable prefix, so
-  marking it would silently cache nothing. Revisit if the prompt grows past the minimum.
-- **The Message Batches API**, at half the price. Classification is not latency sensitive, but a
-  batch is submitted, polled and collected across runs, which is a state machine this stage did not
-  need while the ceiling already bounds the bill. Worth it if the ceiling is ever raised to cover
-  the whole intake on Opus.
 
 ## Matching — `radar.matching.*`
 
@@ -463,6 +463,14 @@ and enrichment running against the stub. Eight readings 30 seconds apart, median
 | **Both JVMs** | **359.7 MiB** | **against a 400 MiB ceiling** |
 
 That is the highest reading yet, so it becomes the planning figure: **40 MiB of headroom, 10%**.
+
+### Enrichment on open models (ADR 0020)
+
+Switching the provider from Claude to Groq's OpenAI-compatible API changed one class for another
+of the same size, and no dependency. Measured anyway, as CLAUDE.md asks, 2026-12-08, with
+enrichment running every minute against a stub of the chat completions API and matching against
+one profile, eight readings, median: `radar-ingestion` **197.0 MiB**, `radar-api` 163.0 MiB, both
+JVMs **360.0 MiB**. Unchanged within run-to-run noise.
 
 ### Stage 07: the HTTP API, and GraphQL measured out
 
