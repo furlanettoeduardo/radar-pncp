@@ -29,3 +29,13 @@ application-local.properties
 
 # Local IDE / MCP wiring, machine specific
 .mcp.json
+
+# Terraform: the provider cache and any state stay local. The lock file is committed.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+*.auto.tfvars
+terraform.tfvars
