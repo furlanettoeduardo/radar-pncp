@@ -49,7 +49,7 @@
     <maven-failsafe-plugin.version>3.6.1</maven-failsafe-plugin.version>
     <spotless-maven-plugin.version>3.10.2</spotless-maven-plugin.version>
     <google-java-format.version>1.36.1</google-java-format.version>
-    <jacoco-maven-plugin.version>0.8.14</jacoco-maven-plugin.version>
+    <jacoco-maven-plugin.version>0.8.16</jacoco-maven-plugin.version>
     <!-- Coverage floors for jacoco:check; modules raise them, never lower them. -->
     <coverage.line.minimum>0.80</coverage.line.minimum>
     <coverage.branch.minimum>0.80</coverage.branch.minimum>
