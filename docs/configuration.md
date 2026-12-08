@@ -183,17 +183,24 @@ in ADR 0010 as a limit requiring a different invocation shape, rather than as a 
 
 ### What the three receives actually cover
 
-The backoff multiplies the visibility timeout by four on each failed receive:
+The backoff multiplies the visibility timeout by twenty on each failed receive, and the last receive
+is not extended at all ([ADR 0013](adr/0013-backoff-is-sized-by-attempts-not-waits.md)):
 
-| Receive | Hidden for | Elapsed since publish |
+| Receive | Then hidden for | Next attempt |
 | --- | --- | --- |
-| 1 | 30s | 30s |
-| 2 | 2 min | 2 min 30s |
-| 3 | 8 min | **10 min 30s** |
+| 1 | 30s | at 30s |
+| 2 | 10 min | at **10 min 30s** |
+| 3 | not extended: the last receive | none; the redrive policy takes it |
 
-**Total span: 10 minutes 30 seconds**, against **an RDS single-AZ maintenance reboot, which is
-typically one to three minutes** and occasionally longer when the OS is patched. That leaves roughly
-3x margin over a typical reboot.
+**Span between the first attempt and the last: 10 minutes 30 seconds**, against **an RDS single-AZ
+maintenance reboot, which is typically one to three minutes** and occasionally longer when the OS is
+patched. That leaves roughly 3x margin over a typical reboot.
+
+The span counts only waits that are followed by another attempt. A wait set on the third receive
+would only postpone the dead letter queue: SQS moves a message there when a receive beyond
+`max-receive-count` is attempted. Until ADR 0013 the multiplier was four and that third wait was
+counted, which made 30s + 2 min + 8 min look like ten and a half minutes while the attempts actually
+spanned two and a half.
 
 Without the backoff the same three receives finish in **90 seconds**, which is shorter than the
 thing they are supposed to survive — a message in flight during any ordinary maintenance window
@@ -274,8 +281,9 @@ failure rate it reaches its 10-call minimum within roughly the first two attempt
 concurrent first-page fetches, and opens.
 
 **Nothing published, nothing half-done.** `StructuredFanOut` throws rather than returning what it
-managed, so `PncpProcurementSource.fetch` throws, so `ProcurementDiscoveryJob` never reaches its
-publish loop. A failed run publishes **zero** messages. There is no partial state to reconcile —
+managed, so `PncpProcurementSource.fetchChunk` throws, so `ProcurementDiscoveryJob` never reaches
+the publish loop for that chunk. A failed chunk publishes **zero** messages and stays pending;
+since stage 04 the chunks after it are still attempted. There is no partial state to reconcile —
 only a run that did not happen.
 
 **The lookback recovers it.** A notice published on day D is inside the window of the runs on D,
@@ -336,6 +344,19 @@ and a half minutes apart:
 | **Both JVMs** | **350.5 MiB** | **against a 400 MiB ceiling** |
 | `radar-postgres` | 28.9 MiB | local only; production uses RDS |
 | `radar-localstack` | 421.3 MiB | local only; production uses real SQS |
+
+Re-measured 2026-12-08 the same way, after the code quality pass (see
+[code-quality-pass-2026-12.md](code-quality-pass-2026-12.md)), second of two readings 2.5 minutes
+apart:
+
+| Container | RSS | Change |
+| --- | --- | --- |
+| `radar-api` | **146.0 MiB** | -11.4 MiB; its code did not change, so read this as run-to-run noise |
+| `radar-ingestion` | **193.4 MiB** | +0.3 MiB, with `shedlock-spring` removed and JaCoCo kept out of the image |
+| **Both JVMs** | **339.4 MiB** | **against a 400 MiB ceiling** |
+
+The pass neither spent nor freed anything measurable. The planning figure stays the higher of the
+two, 350.5 MiB.
 
 **Under the ceiling, with about 50 MiB of headroom — roughly 12%.** That is not much. The things
 that would spend it:
