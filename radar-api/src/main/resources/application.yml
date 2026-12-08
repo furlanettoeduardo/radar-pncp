@@ -26,6 +26,9 @@ spring:
     locations: classpath:db/migration
 
 radar:
+  # The operator's token, for registering companies and issuing their keys. Read from the
+  # environment only; blank means nobody can, which is the safe default. See ADR 0018.
+  admin-token: ${RADAR_ADMIN_TOKEN:}
   matching:
     # On by default: it costs only database time, and matches that silently stop following new
     # notices and profile edits are worse. See ADR 0017.

@@ -19,12 +19,12 @@
     <!--
       Two floors, because this module's code is mostly JDBC adapters, and those are tested against
       a real PostgreSQL by integration tests rather than against mocks. The plain build runs unit
-      tests only and measures about 40% of lines; with -Pintegration it measures 95%. The project
+      tests only and measures about 53% of lines; with -Pintegration, over 90%. The project
       floor of 80% applies under -Pintegration, in the profile below; this one only stops the unit
       tests from falling further.
     -->
-    <coverage.line.minimum>0.35</coverage.line.minimum>
-    <coverage.branch.minimum>0.70</coverage.branch.minimum>
+    <coverage.line.minimum>0.50</coverage.line.minimum>
+    <coverage.branch.minimum>0.75</coverage.branch.minimum>
   </properties>
 
   <profiles>
