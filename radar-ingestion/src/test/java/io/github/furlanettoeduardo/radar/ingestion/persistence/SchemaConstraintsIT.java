@@ -57,7 +57,7 @@ class SchemaConstraintsIT {
         .sql(
             """
             TRUNCATE TABLE discovery_chunk, discovery_coverage_gap, procurement,
-              enrichment, enrichment_decline, enrichment_failure, enrichment_call
+              enrichment, enrichment_decline, enrichment_failure, enrichment_call CASCADE
             """)
         .update();
   }
