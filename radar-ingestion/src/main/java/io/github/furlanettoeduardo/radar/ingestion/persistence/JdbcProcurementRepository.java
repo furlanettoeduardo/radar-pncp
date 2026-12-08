@@ -40,7 +40,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  */
 public final class JdbcProcurementRepository implements ProcurementRepository {
 
-  private static final String COLUMNS =
+  static final String COLUMNS =
       """
       control_number, object_description, state, estimated_value, modality_code, modality_name,
       published_at, proposal_opens_at, proposal_closes_at, source_payload_hash, source_updated_at
@@ -135,7 +135,7 @@ public final class JdbcProcurementRepository implements ProcurementRepository {
     return OffsetDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
-  private static Procurement toProcurement(ResultSet row, int rowNumber) throws SQLException {
+  static Procurement toProcurement(ResultSet row, int rowNumber) throws SQLException {
     return new Procurement(
         new PncpControlNumber(row.getString("control_number")),
         row.getString("object_description"),
