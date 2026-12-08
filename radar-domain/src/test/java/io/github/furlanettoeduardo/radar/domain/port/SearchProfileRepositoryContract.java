@@ -93,4 +93,30 @@ public abstract class SearchProfileRepositoryContract {
 
     assertThat(repository.findAll()).containsExactlyInAnyOrder(first, second);
   }
+
+  @Test
+  @DisplayName("a deleted profile is gone, and deleting an unknown one is not an error")
+  void aDeletedProfileIsGone() {
+    SearchProfileRepository repository = repository();
+    SearchProfile saved = everything(new CompanyId(UUID.randomUUID()));
+    repository.save(saved);
+
+    repository.delete(saved.id());
+    repository.delete(new SearchProfileId(UUID.randomUUID()));
+
+    assertThat(repository.findById(saved.id())).isEmpty();
+    assertThat(repository.findAll()).isEmpty();
+  }
+
+  @Test
+  @DisplayName("a company's profiles are listed, and no other company's")
+  void aCompanysProfilesAreListed() {
+    SearchProfileRepository repository = repository();
+    CompanyId company = new CompanyId(UUID.randomUUID());
+    SearchProfile mine = everything(company);
+    repository.save(mine);
+    repository.save(everything(new CompanyId(UUID.randomUUID())));
+
+    assertThat(repository.findByCompany(company)).containsExactly(mine);
+  }
 }

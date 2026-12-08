@@ -228,3 +228,37 @@ GROUP BY m.procurement_control_number ORDER BY best_ceiling DESC LIMIT 20;
 
 To pause matching, set `RADAR_MATCHING_ENABLED=false` and restart `radar-api`. Matches already kept
 stay as they were last scored.
+
+## The HTTP API
+
+The reference is [api.md](api.md); the design is in
+[ADR 0018](adr/0018-a-rest-api-with-api-keys-and-no-graphql.md).
+
+### Onboarding a company
+
+With the operator token from `RADAR_ADMIN_TOKEN`:
+
+```bash
+curl -X POST https://<host>/api/v1/admin/companies \
+  -H "Authorization: Bearer $RADAR_ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"cnpj": "11.222.333/0001-81", "primaryCnae": "6201-5/01", "state": "SP"}'
+```
+
+The answer carries the company's key, `rk_…`, **once**. Hand it over by a channel the company
+trusts; it cannot be shown again, only replaced.
+
+### A leaked or lost key
+
+`POST /api/v1/admin/companies/{id}/api-keys` with the operator token issues a new key and revokes the
+old one at once. There is no way to recover a key, by design: only its hash is stored.
+
+### A leaked operator token
+
+Change `RADAR_ADMIN_TOKEN` and restart `radar-api`. Company keys are unaffected. With the variable
+blank, nobody can register companies, which is the safe state to fall back to.
+
+```sql
+-- Keys per company, live and revoked.
+SELECT c.cnpj, count(*) FILTER (WHERE k.revoked_at IS NULL) AS live, count(*) AS issued
+FROM company c LEFT JOIN api_key k ON k.company_id = c.id GROUP BY c.cnpj;
+```

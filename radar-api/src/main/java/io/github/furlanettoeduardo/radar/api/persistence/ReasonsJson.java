@@ -49,10 +49,9 @@ final class ReasonsJson {
           node.put("outcome", "PENDING");
           node.put("reason", pending.reason());
         }
-        case RuleOutcome.Disqualified disqualified -> {
-          node.put("outcome", "DISQUALIFIED");
-          node.put("reason", disqualified.reason());
-        }
+        case RuleOutcome.Disqualified ignored ->
+            // MatchReason refuses one: a disqualification ends scoring before a breakdown.
+            throw new IllegalStateException("a breakdown cannot hold a disqualification");
       }
     }
     return array.toString();
@@ -79,7 +78,6 @@ final class ReasonsJson {
             case "SILENT" -> new RuleOutcome.Silent(reason);
             case "UNAVAILABLE" -> new RuleOutcome.Unavailable(reason);
             case "PENDING" -> new RuleOutcome.Pending(reason);
-            case "DISQUALIFIED" -> new RuleOutcome.Disqualified(reason);
             default ->
                 throw new IllegalStateException(
                     "a stored breakdown names an unknown outcome: " + kind);

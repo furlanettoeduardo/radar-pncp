@@ -36,7 +36,7 @@ flowchart LR
     ING -->|"classify, hourly, within a call ceiling"| LLM
     ING -->|"notices, classifications"| PG
     API -->|"read, and owns the schema via Flyway"| PG
-    CLIENT -->|"REST / GraphQL"| API
+    CLIENT -->|"REST, per-company API keys"| API
 
     classDef built stroke-width:2px;
     classDef planned stroke-dasharray:6 4,stroke-width:1.5px;
@@ -44,16 +44,16 @@ flowchart LR
     class API,PG built;
     class ING,PNCP built;
     class SQS,DLQ,LLM built;
-    class CLIENT planned;
+    class CLIENT built;
 ```
 
-## What exists today, after stage 06
+## What exists today, after stage 07
 
 | Component | State | Evidence |
 | --- | --- | --- |
 | `radar-domain` | Model, five scoring rules, scoring engine, the ingestion, enrichment and matching decisions, eight ports | 96.6% of lines covered; every port held to a contract shared by its fake and its adapter |
 | `radar-shared` | The `ProcurementDiscovered` contract, versioned, purity enforced | `SharedContractsPurityTest`, enforcer `enforce-shared-purity`; 100% covered |
-| `radar-api` | Owns the schema (V1 to V7); companies, search profiles and matches in PostgreSQL; an hourly matching run that re-scores the open window against every profile | `MatchingJobTest`, the JDBC contracts against real PostgreSQL 16, `ProfilesAndMatchesSchemaIT`; 95.2% of lines covered with integration tests |
+| `radar-api` | Owns the schema (V1 to V8); companies, search profiles, matches and feedback in PostgreSQL; an hourly matching run; the REST API under `/api/v1`, authenticated with per-company keys | `HttpApiIT` runs the whole journey; `MatchingJobTest`, the JDBC contracts against real PostgreSQL 16; [api.md](api.md), [ADR 0018](adr/0018-a-rest-api-with-api-keys-and-no-graphql.md) |
 | `radar-ingestion` | Chunked discovery, the PNCP client, the SQS publisher and consumer, PostgreSQL persistence, coverage gap detection, and hourly enrichment aimed at the notices a classification can turn into a match | 90.9% of lines covered; `JdbcEnrichmentRepositoryIT` pins the targeting order |
 | LLM enrichment | Claude classifies open notices into the closed segment vocabulary, cached by text, within a call ceiling, off by default | [ADR 0015](adr/0015-enrichment-cache-in-postgresql.md), [ADR 0016](adr/0016-enrichment-is-a-scheduled-job-with-a-call-ceiling.md) |
 | Matching | Matched pairs kept to show, potential pairs kept to aim enrichment, stale pairs removed, unchanged verdicts not rewritten | [ADR 0017](adr/0017-matching-rescores-the-open-window-hourly.md) |
@@ -65,14 +65,18 @@ Coverage has a floor per module that `mvn verify` enforces; see
 
 ### Measured footprint
 
-`docker stats` against the compose stack on 2026-12-08, with matching and enrichment both running
-every minute, median of eight readings:
+`docker stats` against the compose stack on 2026-12-08, with matching and enrichment running every
+minute and the match list requested every 30 seconds, median of eight readings:
 
 | Container | Resident | Container limit |
 | --- | --- | --- |
-| `radar-api` | 161.4 MiB | 320 MiB |
-| `radar-ingestion` | 198.3 MiB | 320 MiB |
-| **Both JVMs** | **359.7 MiB** | ceiling 400 MiB |
+| `radar-api` | 157.5 MiB | 320 MiB |
+| `radar-ingestion` | 194.0 MiB | 320 MiB |
+| **Both JVMs** | **351.5 MiB** | ceiling 400 MiB |
+
+The planning figure stays the highest stage reading, 359.7 MiB. One cold start read radar-ingestion
+at about 228 MiB and did not reproduce; it is recorded in configuration.md and is the first thing
+stage 08 measures on the real instance.
 
 How the figures are taken, and the history of each reading, are in
 [configuration.md](configuration.md#memory-measured-with-the-listener-live).
@@ -80,8 +84,7 @@ How the figures are taken, and the history of each reading, are in
 The domain is framework free and enforced twice, by the maven-enforcer-plugin on the dependency
 tree and by `DomainPurityTest` on the imports.
 
-Not started: the HTTP API (REST and GraphQL) over profiles and matches, feedback, auth, and the
-EC2 deployment.
+Not started: the AWS deployment. GraphQL was measured and declined; see ADR 0018.
 
 ## Constraints that shape the design
 

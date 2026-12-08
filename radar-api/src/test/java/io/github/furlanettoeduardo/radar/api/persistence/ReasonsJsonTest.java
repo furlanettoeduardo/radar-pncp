@@ -35,6 +35,7 @@ class ReasonsJsonTest {
   @ValueSource(
       strings = {
         "not json",
+        "{}",
         "[{\"rule\": \"KEYWORD\", \"outcome\": \"EXCELLENT\", \"reason\": \"x\", \"points\": 0}]",
         "[{\"rule\": \"KEYWORD\", \"outcome\": \"CONTRIBUTED\", \"reason\": \"x\", \"points\": 9}]",
         "[{\"rule\": \"KEYWORD\", \"outcome\": \"SILENT\", \"reason\": \"x\"}]",

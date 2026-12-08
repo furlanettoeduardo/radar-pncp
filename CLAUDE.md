@@ -32,7 +32,8 @@ with an LLM, and matches them against company profiles.
 ## Modules
 - radar-domain: pure domain model and business rules, zero framework dependencies
 - radar-ingestion: PNCP client, scheduler, SQS producer and consumer, LLM enrichment
-- radar-api: REST controllers, GraphQL, matching queries, auth
+- radar-api: REST controllers, matching, auth. GraphQL was measured at +26.5 MiB and declined
+  (docs/adr/0018-a-rest-api-with-api-keys-and-no-graphql.md)
 - radar-shared: message contracts only, no framework. Records, nothing else.
   If Spring configuration ever needs to be shared, create a radar-spring-support
   module instead of putting it here.
