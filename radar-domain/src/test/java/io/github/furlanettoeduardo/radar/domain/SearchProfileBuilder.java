@@ -20,6 +20,8 @@ public final class SearchProfileBuilder {
   private Set<BrazilianState> states = Set.of();
   private Optional<ValueRange> valueRange = Optional.empty();
   private Score minimumScore = Score.of(50);
+  private SearchProfileId id = new SearchProfileId(UUID.randomUUID());
+  private CompanyId companyId = new CompanyId(UUID.randomUUID());
 
   private SearchProfileBuilder() {}
 
@@ -52,14 +54,17 @@ public final class SearchProfileBuilder {
     return this;
   }
 
+  public SearchProfileBuilder identifiedBy(SearchProfileId id) {
+    this.id = id;
+    return this;
+  }
+
+  public SearchProfileBuilder ownedBy(CompanyId companyId) {
+    this.companyId = companyId;
+    return this;
+  }
+
   public SearchProfile build() {
-    return new SearchProfile(
-        new SearchProfileId(UUID.randomUUID()),
-        new CompanyId(UUID.randomUUID()),
-        keywords,
-        cnaes,
-        states,
-        valueRange,
-        minimumScore);
+    return new SearchProfile(id, companyId, keywords, cnaes, states, valueRange, minimumScore);
   }
 }

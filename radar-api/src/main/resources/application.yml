@@ -25,6 +25,14 @@ spring:
     enabled: true
     locations: classpath:db/migration
 
+radar:
+  matching:
+    # On by default: it costs only database time, and matches that silently stop following new
+    # notices and profile edits are worse. See ADR 0017.
+    enabled: ${RADAR_MATCHING_ENABLED:true}
+    # Hourly, ten minutes after enrichment's :47, so a notice classified this hour scores this hour.
+    cron: ${RADAR_MATCHING_CRON:0 57 * * * *}
+
 server:
   port: ${SERVER_PORT:8080}
   shutdown: graceful

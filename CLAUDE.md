@@ -25,9 +25,9 @@ with an LLM, and matches them against company profiles.
   modules' integration tests apply those same files from disk (SchemaFixture), never a copy, so
   the build fails when an adapter and the schema drift apart. Operational SQL lives in
   db/operations and is executed by a test for the same reason.
-- Measure memory before merging anything into radar-ingestion. Two JVMs share a 400 MiB ceiling
-  on a t3.micro and were last measured at 350.5 MiB, so there is about 12% left. The figures and
-  the method are in docs/configuration.md.
+- Measure memory before merging anything into either service. Two JVMs share a 400 MiB ceiling
+  on a t3.micro and were last measured at 359.7 MiB (stage 06), so there is about 10% left. The
+  figures and the method are in docs/configuration.md.
 
 ## Modules
 - radar-domain: pure domain model and business rules, zero framework dependencies

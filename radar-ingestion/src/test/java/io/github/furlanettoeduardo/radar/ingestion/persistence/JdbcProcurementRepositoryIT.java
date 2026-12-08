@@ -42,7 +42,7 @@ class JdbcProcurementRepositoryIT extends ProcurementRepositoryContract {
 
   @BeforeEach
   void startFromAnEmptyTable() {
-    JdbcClient.create(dataSource).sql("TRUNCATE TABLE procurement").update();
+    JdbcClient.create(dataSource).sql("TRUNCATE TABLE procurement CASCADE").update();
   }
 
   @Override

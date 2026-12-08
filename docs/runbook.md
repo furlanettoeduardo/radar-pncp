@@ -203,3 +203,28 @@ SELECT reason, count(*) FROM enrichment_decline GROUP BY reason ORDER BY count(*
   `ClaudeEnrichmentProvider.PROMPT_VERSION` in the same change. Answers under the old version stop
   being cache hits and are asked again, soonest to close first, within the ceiling. Old rows are
   kept and cost nothing; they are what a comparison between prompts would read.
+
+## Matching
+
+The hourly run in `radar-api` that scores every open notice against every search profile. The
+design is in [ADR 0017](adr/0017-matching-rescores-the-open-window-hourly.md).
+
+`radar.matching.decisions`, by `decision`: `matched` and `potential` are upserts, `removed` is a
+pair that no longer holds. Each run logs one line with the same counts and, if it stopped early,
+why. A run that finds no profiles scores nothing and writes nothing, which is correct before the
+first profile exists.
+
+```sql
+-- A profile's matches, best first, as the API will list them.
+SELECT procurement_control_number, score, evidence_coverage, provisional, evaluated_at
+FROM match WHERE profile_id = :profile AND status = 'MATCHED' ORDER BY score DESC;
+
+-- What enrichment will be aimed at next: open notices some profile could match once classified.
+SELECT m.procurement_control_number, max(m.ceiling) AS best_ceiling
+FROM match m JOIN procurement p ON p.control_number = m.procurement_control_number
+WHERE m.status = 'POTENTIAL' AND p.proposal_closes_at > now()
+GROUP BY m.procurement_control_number ORDER BY best_ceiling DESC LIMIT 20;
+```
+
+To pause matching, set `RADAR_MATCHING_ENABLED=false` and restart `radar-api`. Matches already kept
+stay as they were last scored.

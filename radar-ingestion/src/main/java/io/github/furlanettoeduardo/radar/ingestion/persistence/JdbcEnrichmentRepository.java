@@ -22,6 +22,11 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  * and a second writer racing the first loses quietly instead of failing. Two answers to the same
  * question under the same prompt are interchangeable, so there is nothing to decide between them.
  *
+ * <p>Candidates come in the order a classification is most likely to change something: a potential
+ * match that radar-api's matching run kept, highest ceiling first; then a provisional match; then
+ * the soonest to close. When the call ceiling binds, what is left unclassified is what mattered
+ * least.
+ *
  * <p>The candidates query computes the text hash in SQL, with the same SHA-256 over UTF-8 that
  * {@link EnrichmentKey} computes in Java, so that a text already answered is filtered out by the
  * database rather than fetched and discarded. {@code JdbcEnrichmentRepositoryIT} holds the two
@@ -126,15 +131,20 @@ public final class JdbcEnrichmentRepository implements EnrichmentRepository, Enr
   @Override
   public List<Procurement> pending(Instant now, int promptVersion, int limit) {
     // DISTINCT ON keeps one procurement per text: two notices with one text are one question.
-    // The outer query restores the order that matters, soonest to close first, because DISTINCT ON
-    // has to sort by the hash.
+    // The outer query restores the order that matters, because DISTINCT ON has to sort by the
+    // hash: first a potential match, highest ceiling first, because only there can a
+    // classification turn "no" into "yes" (ADR 0006, ADR 0017); then a provisional match, whose
+    // score a classification can still raise; then the soonest to close.
     return jdbc.sql(
             """
             SELECT %s FROM (
               SELECT DISTINCT ON (p.text_hash) p.*
               FROM (
                 SELECT procurement.*,
-                       encode(sha256(convert_to(object_description, 'UTF8')), 'hex') AS text_hash
+                       -- CHAR(64), the cache's own type, so the NOT EXISTS below can use the
+                       -- primary key; compared as TEXT, the column would be cast and the index lost.
+                       CAST(encode(sha256(convert_to(object_description, 'UTF8')), 'hex')
+                            AS CHAR(64)) AS text_hash
                 FROM procurement
                 WHERE proposal_closes_at > :now
               ) p
@@ -146,7 +156,16 @@ public final class JdbcEnrichmentRepository implements EnrichmentRepository, Enr
                       WHERE d.text_hash = p.text_hash AND d.prompt_version = :version)
               ORDER BY p.text_hash, p.proposal_closes_at
             ) candidate
-            ORDER BY proposal_closes_at, control_number
+            LEFT JOIN LATERAL (
+              SELECT max(m.ceiling) FILTER (WHERE m.status = 'POTENTIAL') AS best_ceiling,
+                     max(m.score) FILTER (WHERE m.status = 'MATCHED' AND m.provisional)
+                       AS best_provisional
+              FROM match m
+              WHERE m.procurement_control_number = candidate.control_number
+            ) verdict ON TRUE
+            ORDER BY verdict.best_ceiling DESC NULLS LAST,
+                     verdict.best_provisional DESC NULLS LAST,
+                     proposal_closes_at, control_number
             LIMIT :limit
             """
                 .formatted(JdbcProcurementRepository.COLUMNS))

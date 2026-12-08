@@ -371,6 +371,23 @@ before deduplicating identical texts, which only lowers it.
   need while the ceiling already bounds the bill. Worth it if the ceiling is ever raised to cover
   the whole intake on Opus.
 
+## Matching — `radar.matching.*`
+
+The hourly re-score of every open notice against every profile, in `radar-api`. The design is in
+[ADR 0017](adr/0017-matching-rescores-the-open-window-hourly.md).
+
+| Property | Value | Status | Why |
+| --- | --- | --- | --- |
+| `enabled` | **`true`** | **Load-bearing default** | Costs only database time. Off, matches silently stop following new notices, classifications and profile edits. |
+| `cron` | `0 57 * * * *` | **Reasoned** | Ten minutes after enrichment's `:47`, so a notice classified this hour is scored this hour. Overridable for operators and measurements. |
+| lock | 30 minutes | **Reasoned** | A run is seconds of database time; the lock only has to outlast it and stay short of the next run. |
+
+### What a run costs
+
+Notices times profiles evaluations, all in memory, and writes only for pairs that change in kind.
+At the measured SP intake the open window is a few thousand notices: with ten profiles, tens of
+thousands of evaluations an hour, which is milliseconds of CPU. The design limit is in the ADR.
+
 ## Memory, measured with the listener live
 
 The constraint is a t3.micro: 1 GB of RAM, two JVMs at `-Xmx256m`, and a stated ceiling of **400
@@ -425,11 +442,22 @@ The SDK cost was paid even switched off because it brings the Kotlin runtime and
 `jackson-module-kotlin`, and Spring Boot registers that module into its own `ObjectMapper` as soon
 as it is on the classpath. The decision and the alternatives are in
 [ADR 0016](adr/0016-enrichment-is-a-scheduled-job-with-a-call-ceiling.md). The planning figure stays
-the highest reading that shipped, 350.5 MiB.
+the highest reading that shipped, 350.5 MiB, until stage 06 below.
 
-`radar-ingestion` is about 48 MiB heavier than `radar-api`, and stage 06 adds scoring to
-`radar-api`. **Whatever is added next should be measured before it is merged, not after**, which is
-how the SDK was caught.
+### Stage 06: matching in radar-api
+
+Measured 2026-12-08 the same way, with matching overridden to run every minute against one profile
+and enrichment running against the stub. Eight readings 30 seconds apart, median:
+
+| Container | RSS | Change |
+| --- | --- | --- |
+| `radar-api` | **161.4 MiB** | +14.3 MiB: scheduling, ShedLock, four JDBC adapters and the scoring run |
+| `radar-ingestion` | **198.3 MiB** | +2.7 MiB, within run-to-run noise |
+| **Both JVMs** | **359.7 MiB** | **against a 400 MiB ceiling** |
+
+That is the highest reading yet, so it becomes the planning figure: **40 MiB of headroom, 10%**.
+Stage 07 adds the HTTP API to `radar-api`, the lighter of the two. **Whatever is added next should
+be measured before it is merged, not after**, which is how the SDK was caught.
 
 Only the two JVMs count toward the ceiling. Postgres is RDS in production and LocalStack does not
 exist there; both appear above only because `docker compose up` runs the whole thing locally.

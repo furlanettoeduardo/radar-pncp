@@ -49,7 +49,7 @@ class JdbcEnrichmentRepositoryIT extends EnrichmentRepositoryContract {
     jdbc()
         .sql(
             "TRUNCATE TABLE enrichment, enrichment_decline, enrichment_failure, enrichment_call,"
-                + " procurement")
+                + " procurement, company CASCADE")
         .update();
   }
 
@@ -160,5 +160,61 @@ class JdbcEnrichmentRepositoryIT extends EnrichmentRepositoryContract {
     assertThat(adapter().pending(NOW, 1, 2))
         .extracting(Procurement::objectDescription)
         .containsExactly("Aquisicao de mesas", "Aquisicao de armarios");
+  }
+
+  @Test
+  @DisplayName(
+      "a potential match goes first, then a provisional match, then the rest (ADR 0006, 0017)")
+  void aProcurementAProfileCouldMatchGoesFirst() {
+    stored("44935278000126-1-000001/2026", "Aquisicao de cadeiras", NOW.plus(2, ChronoUnit.DAYS));
+    stored("44935278000126-1-000002/2026", "Aquisicao de notebooks", NOW.plus(9, ChronoUnit.DAYS));
+    stored("44935278000126-1-000003/2026", "Aquisicao de tablets", NOW.plus(5, ChronoUnit.DAYS));
+    scored("44935278000126-1-000002/2026", "POTENTIAL", 45);
+    scored("44935278000126-1-000003/2026", "MATCHED", 60);
+
+    assertThat(adapter().pending(NOW, 1, 10))
+        .extracting(Procurement::objectDescription)
+        .as("only a potential match can flip on a classification, so it goes first")
+        .containsExactly("Aquisicao de notebooks", "Aquisicao de tablets", "Aquisicao de cadeiras");
+  }
+
+  /** A profile's verdict on a procurement, as radar-api's matching job writes it. */
+  private static void scored(String controlNumber, String status, int score) {
+    java.util.UUID company = java.util.UUID.randomUUID();
+    java.util.UUID profile = java.util.UUID.randomUUID();
+    jdbc()
+        .sql(
+            "INSERT INTO company (id, cnpj, primary_cnae, state) VALUES (:id, :cnpj, '6201', 'SP')")
+        .param("id", company)
+        .param(
+            "cnpj",
+            "%012d00".formatted(Math.abs(company.getMostSignificantBits()) % 1_000_000_000_000L))
+        .update();
+    jdbc()
+        .sql(
+            """
+            INSERT INTO search_profile (id, company_id, keywords, cnaes, states, minimum_score)
+            VALUES (:id, :company, '{}', '{}', '{}', 50)
+            """)
+        .param("id", profile)
+        .param("company", company)
+        .update();
+    jdbc()
+        .sql(
+            """
+            INSERT INTO match (id, procurement_control_number, profile_id, status, score,
+                               evidence_coverage, ceiling, provisional, reasons, evaluated_at)
+            VALUES (:id, :procurement, :profile, :status, :score,
+                    CASE WHEN :status = 'MATCHED' THEN 70 END,
+                    CASE WHEN :status = 'POTENTIAL' THEN 75 END,
+                    TRUE, '[]', :at)
+            """)
+        .param("id", java.util.UUID.randomUUID())
+        .param("procurement", controlNumber)
+        .param("profile", profile)
+        .param("status", status)
+        .param("score", score)
+        .param("at", NOW.atOffset(java.time.ZoneOffset.UTC))
+        .update();
   }
 }
