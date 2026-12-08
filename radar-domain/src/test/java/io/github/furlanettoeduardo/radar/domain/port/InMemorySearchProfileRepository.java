@@ -1,5 +1,6 @@
 package io.github.furlanettoeduardo.radar.domain.port;
 
+import io.github.furlanettoeduardo.radar.domain.company.CompanyId;
 import io.github.furlanettoeduardo.radar.domain.profile.SearchProfile;
 import io.github.furlanettoeduardo.radar.domain.profile.SearchProfileId;
 import java.util.List;
@@ -25,5 +26,17 @@ public final class InMemorySearchProfileRepository implements SearchProfileRepos
   @Override
   public List<SearchProfile> findAll() {
     return List.copyOf(profiles.values());
+  }
+
+  @Override
+  public List<SearchProfile> findByCompany(CompanyId company) {
+    return profiles.values().stream()
+        .filter(profile -> profile.companyId().equals(company))
+        .toList();
+  }
+
+  @Override
+  public void delete(SearchProfileId id) {
+    profiles.remove(id);
   }
 }
