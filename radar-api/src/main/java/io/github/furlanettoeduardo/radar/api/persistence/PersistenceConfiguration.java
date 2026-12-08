@@ -2,6 +2,7 @@ package io.github.furlanettoeduardo.radar.api.persistence;
 
 import io.github.furlanettoeduardo.radar.api.matching.ScoringSubjects;
 import io.github.furlanettoeduardo.radar.domain.port.CompanyRepository;
+import io.github.furlanettoeduardo.radar.domain.port.FeedbackRepository;
 import io.github.furlanettoeduardo.radar.domain.port.MatchRepository;
 import io.github.furlanettoeduardo.radar.domain.port.SearchProfileRepository;
 import org.springframework.context.annotation.Bean;
@@ -29,6 +30,16 @@ public class PersistenceConfiguration {
   @Bean
   MatchRepository matchRepository(JdbcClient jdbcClient) {
     return new JdbcMatchRepository(jdbcClient);
+  }
+
+  @Bean
+  FeedbackRepository feedbackRepository(JdbcClient jdbcClient) {
+    return new JdbcFeedbackRepository(jdbcClient);
+  }
+
+  @Bean
+  MatchViews matchViews(JdbcClient jdbcClient) {
+    return new MatchViews(jdbcClient);
   }
 
   @Bean

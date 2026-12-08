@@ -76,6 +76,21 @@ public final class JdbcSearchProfileRepository implements SearchProfileRepositor
         .list();
   }
 
+  @Override
+  public List<SearchProfile> findByCompany(CompanyId company) {
+    return jdbc.sql(
+            "SELECT " + COLUMNS + " FROM search_profile WHERE company_id = :company ORDER BY id")
+        .param("company", company.value())
+        .query(JdbcSearchProfileRepository::toProfile)
+        .list();
+  }
+
+  @Override
+  public void delete(SearchProfileId id) {
+    // Its matches go with it, by the foreign key's ON DELETE CASCADE.
+    jdbc.sql("DELETE FROM search_profile WHERE id = :id").param("id", id.value()).update();
+  }
+
   private static SearchProfile toProfile(ResultSet row, int rowNumber) throws SQLException {
     BigDecimal minimum = row.getBigDecimal("value_minimum");
     BigDecimal maximum = row.getBigDecimal("value_maximum");
