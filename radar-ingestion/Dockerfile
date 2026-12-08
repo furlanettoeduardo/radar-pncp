@@ -4,7 +4,7 @@
 # Build stage. The context is the repository root, so the whole reactor is
 # available; only the modules this service needs are copied in.
 # ---------------------------------------------------------------------------
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.9-eclipse-temurin-26 AS build
 WORKDIR /workspace
 
 # Dependency layer first: only POMs are copied, so Docker reuses the downloaded
