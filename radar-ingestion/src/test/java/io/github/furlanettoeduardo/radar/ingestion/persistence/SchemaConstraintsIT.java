@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.furlanettoeduardo.radar.domain.common.BrazilianState;
+import io.github.furlanettoeduardo.radar.domain.enrichment.ProcurementSegment;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -52,7 +53,94 @@ class SchemaConstraintsIT {
 
   @BeforeEach
   void startEmpty() {
-    jdbc().sql("TRUNCATE TABLE discovery_chunk, discovery_coverage_gap, procurement").update();
+    jdbc()
+        .sql(
+            """
+            TRUNCATE TABLE discovery_chunk, discovery_coverage_gap, procurement,
+              enrichment, enrichment_decline, enrichment_failure, enrichment_call
+            """)
+        .update();
+  }
+
+  private static final String HASH =
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+  private static void insertEnrichment(
+      String hash, int version, String segment, double confidence) {
+    jdbc()
+        .sql(
+            """
+            INSERT INTO enrichment (
+              text_hash, prompt_version, segment, confidence, model, generated_at)
+            VALUES (:hash, :version, :segment, :confidence, 'claude-opus-5-5', :now)
+            """)
+        .param("hash", hash)
+        .param("version", version)
+        .param("segment", segment)
+        .param("confidence", confidence)
+        .param("now", NOW)
+        .update();
+  }
+
+  @ParameterizedTest
+  @EnumSource(ProcurementSegment.class)
+  @DisplayName("every segment the domain knows can be kept as a classification")
+  void everyKnownSegmentIsAccepted(ProcurementSegment segment) {
+    assertThatCode(() -> insertEnrichment(HASH, 1, segment.name(), 0.5)).doesNotThrowAnyException();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"it_services", "CONSTRUCTION", ""})
+  @DisplayName("a segment outside the closed vocabulary is refused")
+  void anUnknownSegmentIsRefused(String segment) {
+    assertThatThrownBy(() -> insertEnrichment(HASH, 1, segment, 0.5))
+        .isInstanceOf(DataIntegrityViolationException.class);
+  }
+
+  @ParameterizedTest
+  @ValueSource(doubles = {-0.01, 1.01, Double.NaN})
+  @DisplayName("a confidence outside [0,1] is refused, NaN included")
+  void aConfidenceOutsideTheRangeIsRefused(double confidence) {
+    assertThatThrownBy(() -> insertEnrichment(HASH, 1, "IT_SERVICES", confidence))
+        .isInstanceOf(DataIntegrityViolationException.class);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "not-a-hash",
+        "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015a"
+      })
+  @DisplayName("a key that is not a lower case SHA-256 is refused")
+  void aKeyThatIsNotASha256IsRefused(String hash) {
+    assertThatThrownBy(() -> insertEnrichment(hash, 1, "IT_SERVICES", 0.5))
+        .isInstanceOf(DataIntegrityViolationException.class);
+  }
+
+  @Test
+  @DisplayName("a prompt version starts at one")
+  void aPromptVersionStartsAtOne() {
+    assertThatThrownBy(() -> insertEnrichment(HASH, 0, "IT_SERVICES", 0.5))
+        .isInstanceOf(DataIntegrityViolationException.class);
+  }
+
+  @Test
+  @DisplayName("a decline must say why")
+  void aDeclineMustSayWhy() {
+    assertThatThrownBy(
+            () ->
+                jdbc()
+                    .sql(
+                        """
+                        INSERT INTO enrichment_decline (
+                          text_hash, prompt_version, reason, declined_at)
+                        VALUES (:hash, 1, ' ', :now)
+                        """)
+                    .param("hash", HASH)
+                    .param("now", NOW)
+                    .update())
+        .isInstanceOf(DataIntegrityViolationException.class);
   }
 
   private static JdbcClient jdbc() {
