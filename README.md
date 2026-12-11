@@ -84,6 +84,13 @@ RADAR_ENRICHMENT_ENABLED=true docker compose up
 
 For Groq instead, see the [runbook](docs/runbook.md#enrichment).
 
+To watch a whole cycle in minutes rather than hours, override the schedules and give the operator a
+token, then register a company through the API ([docs/api.md](docs/api.md)):
+
+```bash
+RADAR_ADMIN_TOKEN=<32 or more characters> RADAR_DISCOVERY_CRON="0 */10 * * * *" RADAR_ENRICHMENT_CRON="0 */5 * * * *" RADAR_MATCHING_CRON="30 */5 * * * *" docker compose up
+```
+
 Only `health` and `info` are exposed. Any other actuator endpoint returns 404 by design, and a
 test asserts it.
 

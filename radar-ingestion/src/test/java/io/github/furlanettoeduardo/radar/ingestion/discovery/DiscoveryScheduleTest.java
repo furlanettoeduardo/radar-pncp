@@ -66,8 +66,8 @@ class DiscoveryScheduleTest {
         .as("on a host in UTC an unzoned cron puts the first run of the day at 21:17 yesterday")
         .isEqualTo("America/Sao_Paulo");
     assertThat(scheduled.cron())
-        .as("every three hours, off the hour, first attempt just after midnight")
-        .isEqualTo("0 17 */3 * * *");
+        .as("every three hours, off the hour, first attempt just after midnight, unless overridden")
+        .isEqualTo("${radar.discovery.cron:0 17 */3 * * *}");
   }
 
   private PncpProperties withDeadline(Duration deadline) {
