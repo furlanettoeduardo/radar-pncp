@@ -67,6 +67,25 @@ precisely the failure a read timeout exists for. **The hangs argue for keeping t
 raising it**: a client that waits out a 7-minute silence has turned a fast failure into a stalled
 run.
 
+### Observation, 2026-12-08 to 12-11: PNCP got slower, and now rate limits
+
+A local run of the whole stack against the real PNCP, SP, the three configured modalities:
+
+- **Latency.** Three direct requests for one page took **8.4s, 9.8s and 14.3s**, against 0.35 to
+  1.04s measured in September. The 10s `read-timeout` cancelled most calls, and the circuit
+  breaker opened.
+- **Rate limiting.** PNCP answered **429** at 8 concurrent requests, and still did at 2. The
+  retry, three attempts from a 200 ms base, is sized for a blip, not for a rate limit, and does not
+  read `Retry-After`.
+- **Consequence.** In three days only 7 of the first 12 chunks completed, and four publication
+  dates left the window uncollected. The system reported each of them as a coverage gap at ERROR,
+  which is the line the production alarm watches, so nothing was lost quietly; but it was lost.
+
+**This must be addressed before production.** Honouring `Retry-After`, a lower concurrency and a
+longer read timeout change what this document says about PNCP, which CLAUDE.md reserves for a
+decision by the owner. The local run used `RADAR_PNCP_READTIMEOUT=30s` and
+`RADAR_PNCP_MAXCONCURRENTREQUESTS=2` as overrides; neither default has been changed.
+
 ### Observation, 2026-09-22: the 504 that started the investigation
 
 Not evidence for a timeout value. Recorded because it is evidence of something else.
@@ -471,6 +490,16 @@ of the same size, and no dependency. Measured anyway, as CLAUDE.md asks, 2026-12
 enrichment running every minute against a stub of the chat completions API and matching against
 one profile, eight readings, median: `radar-ingestion` **197.0 MiB**, `radar-api` 163.0 MiB, both
 JVMs **360.0 MiB**. Unchanged within run-to-run noise.
+
+### A longer run reads higher
+
+The same local run, read right after the stack resumed from a host sleep, with matching and
+enrichment having run for a while against real data: **radar-api 191.9 MiB, radar-ingestion 199.5
+MiB, both JVMs 391.4 MiB**, against the 400 MiB ceiling. The short measurements above, taken
+minutes after start, read 30 to 40 MiB lower for radar-api: the heap grows towards `-Xmx` as the
+JVM runs, and resident memory follows it. One reading, so not a planning figure yet, but it says
+the ceiling is closer than the planning figure suggests. Before production the heap needs either a
+lower `-Xmx` or a collector that returns memory, measured over hours, not minutes.
 
 ### Stage 07: the HTTP API, and GraphQL measured out
 
