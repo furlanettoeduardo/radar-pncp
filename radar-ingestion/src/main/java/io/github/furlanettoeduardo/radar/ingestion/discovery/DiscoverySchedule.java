@@ -67,8 +67,12 @@ public final class DiscoverySchedule {
     this.clock = clock;
   }
 
-  /** Every three hours at seventeen minutes past, in Brasilia. */
-  @Scheduled(cron = "0 17 */3 * * *", zone = "America/Sao_Paulo")
+  /**
+   * Every three hours at seventeen minutes past, in Brasilia. {@code radar.discovery.cron}
+   * overrides it, which is how a local run starts discovering within minutes instead of at the next
+   * slot; the chunk table still decides what work is left, so running more often costs little.
+   */
+  @Scheduled(cron = "${radar.discovery.cron:0 17 */3 * * *}", zone = "America/Sao_Paulo")
   public void runDiscovery() {
     locks.executeWithLock(
         (Runnable)

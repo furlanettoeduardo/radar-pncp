@@ -38,6 +38,10 @@ services:
       RADAR_DB_URL: jdbc:postgresql://postgres:5432/radar
       RADAR_DB_USERNAME: radar
       RADAR_DB_PASSWORD: radar
+      # The operator token for /api/v1/admin/, at least 32 characters. Blank, the default, means no
+      # one can register companies; set it to try the API locally. See docs/api.md.
+      RADAR_ADMIN_TOKEN: ${RADAR_ADMIN_TOKEN:-}
+      RADAR_MATCHING_CRON: ${RADAR_MATCHING_CRON:-0 57 * * * *}
       JAVA_TOOL_OPTIONS: -Xmx256m
     ports:
       - "${RADAR_API_PORT:-8080}:8080"
@@ -101,6 +105,9 @@ services:
       RADAR_ENRICHMENT_MODEL: ${RADAR_ENRICHMENT_MODEL:-llama3.2:3b}
       RADAR_ENRICHMENT_RESPONSE_FORMAT: ${RADAR_ENRICHMENT_RESPONSE_FORMAT:-json_object}
       RADAR_ENRICHMENT_REASONING_EFFORT: ${RADAR_ENRICHMENT_REASONING_EFFORT:-}
+      # The schedules, overridable to see a whole cycle in minutes rather than hours. See README.
+      RADAR_DISCOVERY_CRON: ${RADAR_DISCOVERY_CRON:-0 17 */3 * * *}
+      RADAR_ENRICHMENT_CRON: ${RADAR_ENRICHMENT_CRON:-0 47 * * * *}
       JAVA_TOOL_OPTIONS: -Xmx256m
     ports:
       - "${RADAR_INGESTION_PORT:-8081}:8081"
