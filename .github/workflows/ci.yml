@@ -32,6 +32,12 @@ jobs:
       # LocalStack in Testcontainers, the coverage floors, and the formatting check.
       - name: verify
         run: mvn -B -ntp clean verify -Pintegration
+      # The web console's pure logic, with Node's built-in test runner: no package to install.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: console tests
+        run: node --test "radar-api/src/test/js/*.test.mjs"
 
   infrastructure:
     name: terraform
