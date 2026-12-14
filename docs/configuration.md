@@ -15,10 +15,12 @@ and [ADR 0008](adr/0008-virtual-threads-and-structured-concurrency-for-page-fetc
 | `page-size` | `10` | **Measured, and deliberately not raised** | PNCP also accepts `tamanhoPagina=50`, verified 2026-09-23: modality 8 over the same week came back as 69 pages instead of 344. Kept at 10 because **latency scales with page size** — time to first byte was 3.7s at 50 against 0.35–1.04s at 10 — so 5x fewer requests is roughly the same total server time in fewer, slower calls, and it cuts read-timeout headroom from ~10x to ~2.7x. Revisit with production latency in stage 8. See [ADR 0010](adr/0010-ingestion-runs-daily.md). |
 | `max-pages-per-chunk` | `500` | **Measured against the largest chunk** | Caps *one* chunk: one publication date, one modality, one state. The largest is a peak day of modality 8 at about **71 pages**, so 500 is roughly 7x it. Renamed from `max-total-pages` when the cap stopped bounding a whole run; the value did not change. It no longer moves with the lookback — see [ADR 0010](adr/0010-ingestion-runs-daily.md). |
 | `modality-codes` | `[4, 6, 8]` | **Two measured, one estimated** | Measured 2026-09-23 on SP over 2026-09-15..21: modality 6 is 24.4 pages a day, modality 8 is 49.1. **Modality 4 is an estimate** bounded at 4 a day from a single Thursday: its seven-day query failed four times, and a day-by-day retry hit 21 consecutive zero-byte hangs. Chunking makes that safe to configure — an underestimate fails one chunk against its cap instead of truncating a run. `ObservedPageVolume` refuses to price a modality nobody has measured at all. |
-| `max-concurrent-requests` | `8` | **Guess** | No PNCP rate-limit documentation was consulted and nothing in the samples speaks to it. 8 is a conventional polite number. |
+| `max-concurrent-requests` | `2` | **Measured, indirectly** | Was 8, a guess. PNCP answered 429 at 8 and at 2 when nothing spaced the requests (2026-12-08..11). The spacing below is what keeps PNCP from throttling now; this only bounds how many requests are in flight while PNCP is slow. |
 | `connect-timeout` | `2s` | **Measured (n=5, 2026-09-23)** | Observed connect took 0.05–0.09s. 2s is over 20x the slowest measurement, which is generous on purpose: a connect that is merely slow should not fail, and a connect that never completes is what this bounds. |
-| `read-timeout` | `10s` | **Measured (n=5, 2026-09-23)** | Time to first byte on the consulta endpoint was 0.35–1.04s at `page-size: 10`. 10s is about 10x the slowest normal response. Separately, two calls hung with zero bytes for over 60s and for about 7 minutes — that is what this value exists to bound, and the reason to keep it low rather than raise it. Raising the page size would eat this headroom; see the row above. |
-| `operation-deadline` | `5m` | **Guess, with arithmetic behind it** | A healthy run at the cap is about 500 pages over 8 at a time, roughly a minute; this leaves five times that. The number it is protecting against is real: 500 pages × 3 attempts × a 10s read timeout is over half an hour for one invocation. **It used to mean ten minutes rather than five** — discovery runs in two phases and each opened its own budget. Fixed, and guarded by `PncpRunIsBoundedTest`. |
+| `read-timeout` | `20s` | **Measured twice** | Was 10s, about 10x the 0.35–1.04s time to first byte measured on 2026-09-23. On 2026-12-08..11 normal answers took 8.4–14.3s and 10s cancelled most of them. 20s is about 1.4x the slowest normal answer seen and a third of PNCP's own ~60s gateway give-up, so it still bounds the zero-byte hangs (60s, ~7min) that are the reason to keep it low. |
+| `operation-deadline` | `15m` | **Arithmetic** | Was 5m, sized for 8 unpaced requests at a time. At one request every 3s a run now covers up to ~300 pages, about one day of the configured scope (four publication dates × ~77 pages); chunks it does not reach stay pending for the next run, and the three-hourly schedule gives eight runs a day. The lock is twice this, 30 minutes, well inside the three hours between runs. Guarded by `PncpRunIsBoundedTest`. |
+| `min-request-interval` | `3s` | **Measured (2026-12-14)** | PNCP throttles bursts, not a documented quota: twelve requests in about two seconds were answered and the thirteenth got a 429; thirty requests three seconds apart were all answered. Shared by every thread in the service, so concurrency cannot add up to a burst. See `RequestPacer`. |
+| `rate-limit-cooldown` | `60s` | **Measured, rounded up** | How long every request waits after a 429 with no `Retry-After`, which is how PNCP answers. Measured 2026-12-14: polled every 5s after the 429, PNCP kept refusing for about 30s. A minute leaves room for polling having extended it and costs one minute of a fifteen minute run. A `Retry-After`, if PNCP ever sends one, wins, capped at the run's deadline. |
 | `--enable-preview` | on the Dockerfile `ENTRYPOINT` | **Not a tunable** | `StructuredTaskScope` is a preview API in Java 21 and the image cannot run without the flag. Deliberately *not* in `JAVA_TOOL_OPTIONS`: docker compose sets that variable and replaced it wholesale, which stripped the flag and broke startup once. An entrypoint is the one place no orchestrator clobbers by accident. Guarded by `PreviewFlagWiringTest` at build time and `PreviewFeatures.requireEnabled()` at boot. See [ADR 0008](adr/0008-virtual-threads-and-structured-concurrency-for-page-fetching.md). |
 | `user-agent` | project + repo URL | n/a | Not a tunable. PNCP is run by a public body and being identifiable costs nothing. |
 
@@ -81,10 +83,15 @@ A local run of the whole stack against the real PNCP, SP, the three configured m
   dates left the window uncollected. The system reported each of them as a coverage gap at ERROR,
   which is the line the production alarm watches, so nothing was lost quietly; but it was lost.
 
-**This must be addressed before production.** Honouring `Retry-After`, a lower concurrency and a
-longer read timeout change what this document says about PNCP, which CLAUDE.md reserves for a
-decision by the owner. The local run used `RADAR_PNCP_READTIMEOUT=30s` and
-`RADAR_PNCP_MAXCONCURRENTREQUESTS=2` as overrides; neither default has been changed.
+**Addressed on 2026-12-14**, by the owner's decision. The limit was measured first: PNCP answers
+twelve requests in a burst of about two seconds and refuses the thirteenth with a 429 that carries
+no `Retry-After`, for about thirty seconds; thirty requests three seconds apart all succeed. So the
+client now spaces every request three seconds apart across the service (`min-request-interval`),
+holds every request for a minute after a 429 (`rate-limit-cooldown`, or `Retry-After` when sent),
+and no longer lets a 429 open the circuit breaker, which had been skipping every chunk after the
+first few refusals. Concurrency went to 2, the read timeout to 20s, the run deadline to 15 minutes
+and the retry backoff to start at 1s; each row above says why. See
+[ADR 0022](adr/0022-pncp-requests-are-paced-across-the-service.md).
 
 ### Observation, 2026-09-22: the 504 that started the investigation
 
@@ -242,7 +249,7 @@ an operator should know, and redrive is safe because the consumer is idempotent.
 | Setting | Value | Label |
 | --- | --- | --- |
 | retry attempts | `3` | **Guess** — convention |
-| retry backoff | `200ms`, ×2, jitter `0.5` | **Guess** — convention, and now measured against observed PNCP recovery. See below. |
+| retry backoff | `1s`, ×2, jitter `0.5` | **Reasoned** — was 200ms; raised to the "defensible change" recommended below once PNCP was seen rate limiting. A 429 waits on the pacer's hold, not on this. |
 | breaker sliding window | `20` calls | **Guess** |
 | breaker minimum calls | `10` | **Guess** |
 | breaker failure threshold | `50%` | **Guess** |
@@ -252,6 +259,9 @@ These four breaker values are smaller than Resilience4j's defaults (100 / 100 / 
 per-invocation call volume here is low. That reasoning is sound and the numbers are still taste.
 
 ### How long the retries actually cover
+
+*Written when the backoff started at 200ms; it now starts at 1s, so every wait below is five times
+longer (1.5–4.5s in total), which is the change this section recommended.*
 
 `maxAttempts(3)` with `ofExponentialRandomBackoff(200ms, 2.0, 0.5)` gives two waits, each
 randomised ±50%:
@@ -291,7 +301,7 @@ recovered after two minutes**, which no per-page retry should be trying to cover
 
 If the per-page budget is to move at all, the defensible change is small: initial backoff `200ms` →
 `1s`, keeping 3 attempts and ×2, giving 1.5–4.5s. That covers a genuine blip without pretending to
-survive an outage. **Not applied — it is a change to a configured number and wants a decision.**
+survive an outage. **Applied on 2026-12-14**, with the rate limit fix above.
 
 ### What an open circuit does to a run in progress
 
@@ -540,6 +550,19 @@ reading:
 No measurable cost: the difference is inside run-to-run noise, as expected of a few static files
 served by a resource handler the service already had. See
 [ADR 0021](adr/0021-a-web-console-served-by-radar-api.md).
+
+### Stage 10: paced PNCP requests
+
+Measured 2026-12-14 on the compose stack with the stage 10 image, discovery every ten minutes,
+eight readings 30 seconds apart from a minute after start. Before the first discovery run
+radar-ingestion read **200.7 to 201.9 MiB**, in line with the 194 to 199 MiB of stages 06 and 07
+at the same age: a class with two longs and a lock costs nothing measurable.
+
+Then discovery ran against the real PNCP for the first time in days, with no 429, and stored 547
+new notices in a few minutes. radar-ingestion went to **240 MiB within two minutes and 281.5 MiB
+after ten**, with a committed heap of only 56 MiB. That growth is outside the heap and predates
+this stage, which only made it visible by letting discovery work; it is the subject of the next
+section.
 
 ### Observation, 2026-12-14: radar-ingestion after almost six days
 

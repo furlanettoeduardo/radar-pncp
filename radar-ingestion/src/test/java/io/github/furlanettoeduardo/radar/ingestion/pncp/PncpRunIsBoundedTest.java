@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import io.github.furlanettoeduardo.radar.domain.common.BrazilianState;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -61,9 +62,11 @@ class PncpRunIsBoundedTest {
             Duration.ofSeconds(2),
             readTimeout,
             operationDeadline,
+            Duration.ZERO,
+            Duration.ofMillis(10),
             "radar-pncp/0.1.0 (+https://github.com/furlanettoeduardo/radar-pncp)");
     return new PncpProcurementSource(
-        new PncpPageClient(properties),
+        new PncpPageClient(properties, Clock.systemUTC()),
         new PncpProcurementMapper(),
         properties,
         new SimpleMeterRegistry());
@@ -107,8 +110,10 @@ class PncpRunIsBoundedTest {
                     .isInstanceOf(PncpUnavailableException.class));
 
     assertThat(elapsed)
-        .as("three 300ms attempts plus backoff, not the ten seconds the upstream wanted")
-        .isLessThan(Duration.ofSeconds(5));
+        .as(
+            "three 300ms attempts plus at most 4.5s of backoff, not the ten seconds the upstream "
+                + "wanted")
+        .isLessThan(Duration.ofSeconds(8));
   }
 
   @Test
