@@ -15,7 +15,8 @@ every dependency and every AWS service in this repository had to earn its place 
 > [infra/](infra/README.md), checked by CI on every push and not yet applied. See
 > [docs/architecture.md](docs/architecture.md) for what is built,
 > [docs/configuration.md](docs/configuration.md) for which of the numbers are evidence,
-> [docs/runbook.md](docs/runbook.md) for operating it, and [docs/adr](docs/adr) for why.
+> [docs/runbook.md](docs/runbook.md) for operating it, [docs/roadmap.md](docs/roadmap.md) for what
+> comes next, and [docs/adr](docs/adr) for why.
 
 ## Stack
 
