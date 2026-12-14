@@ -16,6 +16,7 @@ import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import io.github.furlanettoeduardo.radar.domain.common.BrazilianState;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -46,9 +47,14 @@ class PncpProcurementSourceTest {
             Duration.ofSeconds(2),
             Duration.ofSeconds(2),
             Duration.ofSeconds(30),
+            Duration.ZERO,
+            Duration.ofMillis(10),
             "radar-pncp/0.1.0 (+https://github.com/furlanettoeduardo/radar-pncp)");
     return new PncpProcurementSource(
-        new PncpPageClient(properties), new PncpProcurementMapper(), properties, meters);
+        new PncpPageClient(properties, Clock.systemUTC(), Duration.ofMillis(50)),
+        new PncpProcurementMapper(),
+        properties,
+        meters);
   }
 
   /** One chunk: one day, one modality, one state, with a generous deadline of its own. */

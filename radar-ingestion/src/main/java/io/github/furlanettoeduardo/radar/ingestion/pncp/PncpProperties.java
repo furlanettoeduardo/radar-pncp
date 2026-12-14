@@ -23,6 +23,11 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * the cap the arithmetic is unkind, and a degraded PNCP could otherwise keep one run alive for over
  * half an hour. Once a scheduler triggers this periodically, that is overlapping runs.
  *
+ * <p>{@code minRequestInterval} is the least time between the starts of two requests, across the
+ * whole service, and {@code rateLimitCooldown} is how long every request waits after a 429 that
+ * carries no {@code Retry-After}, which is how PNCP answers. Both exist because PNCP throttles
+ * bursts; see {@link RequestPacer} for what was measured, and ADR 0022.
+ *
  * <p>{@code userAgent} identifies this project and links to its repository. It is a public service;
  * being identifiable costs nothing and is the courteous default.
  */
@@ -36,6 +41,8 @@ public record PncpProperties(
     Duration connectTimeout,
     Duration readTimeout,
     Duration operationDeadline,
+    Duration minRequestInterval,
+    Duration rateLimitCooldown,
     String userAgent) {
 
   public PncpProperties {
@@ -44,6 +51,8 @@ public record PncpProperties(
     Objects.requireNonNull(connectTimeout, "radar.pncp.connect-timeout is required");
     Objects.requireNonNull(readTimeout, "radar.pncp.read-timeout is required");
     Objects.requireNonNull(operationDeadline, "radar.pncp.operation-deadline is required");
+    Objects.requireNonNull(minRequestInterval, "radar.pncp.min-request-interval is required");
+    Objects.requireNonNull(rateLimitCooldown, "radar.pncp.rate-limit-cooldown is required");
     Objects.requireNonNull(userAgent, "radar.pncp.user-agent is required");
     if (modalityCodes.isEmpty()) {
       throw new IllegalArgumentException(
@@ -62,6 +71,13 @@ public record PncpProperties(
     if (operationDeadline.compareTo(readTimeout) <= 0) {
       throw new IllegalArgumentException(
           "radar.pncp.operation-deadline must exceed the read timeout, or no request can finish");
+    }
+    if (minRequestInterval.isNegative()) {
+      throw new IllegalArgumentException(
+          "radar.pncp.min-request-interval cannot be negative; zero turns pacing off");
+    }
+    if (rateLimitCooldown.isNegative() || rateLimitCooldown.isZero()) {
+      throw new IllegalArgumentException("radar.pncp.rate-limit-cooldown must be positive");
     }
     if (userAgent.isBlank()) {
       throw new IllegalArgumentException("radar.pncp.user-agent must identify this client");

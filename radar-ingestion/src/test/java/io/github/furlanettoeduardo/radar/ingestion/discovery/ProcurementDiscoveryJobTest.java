@@ -88,6 +88,8 @@ class ProcurementDiscoveryJobTest {
         Duration.ofSeconds(2),
         Duration.ofSeconds(10),
         Duration.ofMinutes(5),
+        Duration.ZERO,
+        Duration.ofMillis(10),
         "radar-pncp/0.1.0");
   }
 

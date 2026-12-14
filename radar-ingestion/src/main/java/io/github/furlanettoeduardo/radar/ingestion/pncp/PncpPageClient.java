@@ -12,13 +12,18 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
@@ -49,11 +54,18 @@ import org.springframework.web.client.RestClient;
  * work through Spring AOP proxies, and these calls are made from inside virtual thread subtasks
  * that never pass through one: the annotations would have silently done nothing. The circuit
  * breaker sits inside the retry, so each attempt is a call it can measure.
+ *
+ * <p>Every attempt waits for its turn on a {@link RequestPacer} shared by the whole service, and a
+ * 429 holds that pacer for {@code Retry-After}, or for the configured cooldown when PNCP sends
+ * none, as it does. A 429 is retried like any unavailability but is not counted by the circuit
+ * breaker: see {@link PncpThrottledException}.
  */
 @Component
 public final class PncpPageClient {
 
   private static final String PUBLICATION_PATH = "/v1/contratacoes/publicacao";
+  // From 1s: 0.5-1.5s, then 1-3s. See docs/configuration.md.
+  private static final Duration INITIAL_BACKOFF = Duration.ofSeconds(1);
   private static final DateTimeFormatter PNCP_DATE =
       DateTimeFormatter.ofPattern("yyyyMMdd", Locale.ROOT);
 
@@ -61,9 +73,19 @@ public final class PncpPageClient {
   private final RestClient restClient;
   private final Retry retry;
   private final CircuitBreaker circuitBreaker;
+  private final RequestPacer pacer;
+  private final Clock clock;
 
-  public PncpPageClient(PncpProperties properties) {
+  @Autowired
+  public PncpPageClient(PncpProperties properties, Clock clock) {
+    this(properties, clock, INITIAL_BACKOFF);
+  }
+
+  /** For tests that retry: the production backoff would make each of them take seconds. */
+  PncpPageClient(PncpProperties properties, Clock clock, Duration initialBackoff) {
     this.properties = Objects.requireNonNull(properties, "the PNCP client needs its properties");
+    this.pacer = new RequestPacer(properties.minRequestInterval());
+    this.clock = Objects.requireNonNull(clock, "the PNCP client needs a clock to read dates with");
 
     HttpClient httpClient =
         HttpClient.newBuilder()
@@ -90,9 +112,14 @@ public final class PncpPageClient {
             "pncp",
             RetryConfig.custom()
                 .maxAttempts(3)
+                // From 1s: 0.5-1.5s, then 1-3s. Long enough to ride out a blip, too short to
+                // pretend
+                // to survive an outage, which is the schedule's job. A 429 waits on the pacer's
+                // hold instead, which is far longer than this.
                 .intervalFunction(
-                    IntervalFunction.ofExponentialRandomBackoff(Duration.ofMillis(200), 2.0, 0.5))
+                    IntervalFunction.ofExponentialRandomBackoff(initialBackoff, 2.0, 0.5))
                 .retryExceptions(PncpUnavailableException.class)
+                .ignoreExceptions(PncpCancelledException.class)
                 .build());
 
     this.circuitBreaker =
@@ -104,8 +131,13 @@ public final class PncpPageClient {
                 .failureRateThreshold(50f)
                 .waitDurationInOpenState(Duration.ofSeconds(30))
                 .recordExceptions(PncpUnavailableException.class)
+                // Ignoring takes precedence over recording, so a 429, a PncpUnavailableException
+                // by inheritance, is neither a failure nor a success to the breaker.
                 .ignoreExceptions(
-                    PncpRequestRejectedException.class, PncpMalformedResponseException.class)
+                    PncpThrottledException.class,
+                    PncpCancelledException.class,
+                    PncpRequestRejectedException.class,
+                    PncpMalformedResponseException.class)
                 .build());
   }
 
@@ -124,6 +156,15 @@ public final class PncpPageClient {
   }
 
   private PncpPage fetchOnce(PncpPageRequest request) {
+    try {
+      pacer.awaitTurn();
+    } catch (InterruptedException cancelled) {
+      // The run's deadline, or a shutdown. Restored so the retry stops waiting too.
+      Thread.currentThread().interrupt();
+      throw new PncpCancelledException(
+          "interrupted while waiting for a turn to ask PNCP", cancelled);
+    }
+
     ResponseEntity<String> response;
     try {
       response =
@@ -143,14 +184,22 @@ public final class PncpPageClient {
                   })
               .retrieve()
               .onStatus(
-                  PncpPageClient::isTransientClientError,
+                  status -> status.value() == 429,
                   (ignored, throttled) -> {
-                    // 429 and 408 are 4xx by number and transient by meaning: the server is asking
-                    // us to slow down or ran out of patience, and asking again later is the answer.
+                    // Up, and asking us to slow down. Everyone waits, not just this request.
+                    Duration hold = holdAfterRateLimit(throttled.getHeaders());
+                    pacer.holdFor(hold);
+                    throw new PncpThrottledException(
+                        "PNCP answered 429, holding every request for %s: %s"
+                            .formatted(hold, quote(throttled.getBody())));
+                  })
+              .onStatus(
+                  status -> status.value() == 408,
+                  (ignored, timedOut) -> {
+                    // 4xx by number and transient by meaning: the server ran out of patience, and
+                    // asking again later is the answer.
                     throw new PncpUnavailableException(
-                        "PNCP answered %d: %s"
-                            .formatted(
-                                throttled.getStatusCode().value(), quote(throttled.getBody())));
+                        "PNCP answered 408: %s".formatted(quote(timedOut.getBody())));
                   })
               .onStatus(
                   HttpStatusCode::is4xxClientError,
@@ -223,8 +272,38 @@ public final class PncpPageClient {
     return totalPages.intValue();
   }
 
-  private static boolean isTransientClientError(HttpStatusCode status) {
-    return status.value() == 408 || status.value() == 429;
+  /**
+   * {@code Retry-After} in seconds or as an HTTP date, never less than nothing and never more than
+   * the whole run's budget; the configured cooldown when it is absent or unreadable.
+   */
+  private Duration holdAfterRateLimit(HttpHeaders headers) {
+    String retryAfter = headers.getFirst(HttpHeaders.RETRY_AFTER);
+    Duration hold = properties.rateLimitCooldown();
+    if (retryAfter != null) {
+      String value = retryAfter.strip();
+      try {
+        hold = Duration.ofSeconds(Long.parseLong(value));
+      } catch (NumberFormatException notSeconds) {
+        try {
+          // Measured from the server's own Date when it sends one, so clock skew between PNCP and
+          // this host does not stretch or cut the wait.
+          long serverDate = headers.getDate();
+          Instant reference = serverDate > 0 ? Instant.ofEpochMilli(serverDate) : clock.instant();
+          hold =
+              Duration.between(
+                  reference, ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME));
+        } catch (DateTimeParseException | IllegalArgumentException unreadable) {
+          // Neither form, or a Date header that cannot be read to measure it from: fall back to
+          // the cooldown rather than guessing.
+        }
+      }
+    }
+    if (hold.isNegative()) {
+      return Duration.ZERO;
+    }
+    return hold.compareTo(properties.operationDeadline()) > 0
+        ? properties.operationDeadline()
+        : hold;
   }
 
   private static String quote(String body) {

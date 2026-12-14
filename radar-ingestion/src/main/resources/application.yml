@@ -90,17 +90,26 @@ radar:
     # day of modality 8, about 71 pages, so this is roughly 7x it. It no longer moves with the
     # lookback, which is what chunking bought. See ADR 0008 and ADR 0010.
     max-pages-per-chunk: 500
-    max-concurrent-requests: 8
-    # Both measured on 2026-09-23 (n=5): connect took 0.05-0.09s, time to first byte 0.35-1.04s
-    # at page size 10. Two calls also hung with zero bytes for 60s and ~7min, which is what
-    # read-timeout bounds and the reason to keep it low rather than raise it. Of 17 calls that day
-    # 11 failed outright. See docs/configuration.md.
+    # 2, from 8. PNCP answered 429 at 8 and at 2 when nothing spaced the requests (2026-12-08..11);
+    # the spacing below is what prevents that now, and this only bounds how many are in flight
+    # while PNCP is slow. See docs/configuration.md.
+    max-concurrent-requests: 2
+    # Connect measured on 2026-09-23 (n=5) at 0.05-0.09s. Time to first byte was 0.35-1.04s then,
+    # and 8.4-14.3s on 2026-12-08..11, when a 10s read timeout cancelled most normal answers.
+    # 20s is about 1.4x the slowest normal answer seen and a third of PNCP's own ~60s gateway
+    # give-up, so it still bounds the zero-byte hangs (60s, ~7min) it exists for.
     connect-timeout: 2s
-    read-timeout: 10s
-    # Bounds a whole invocation, which per request timeouts do not. A healthy run at the cap is
-    # roughly 500 pages over 8 at a time, about a minute; this leaves five times that. Without it
-    # the worst case is 500 pages x 3 attempts x 10s, and a scheduler would start overlapping runs.
-    operation-deadline: 5m
+    read-timeout: 20s
+    # Bounds a whole invocation, which per request timeouts do not. Chunks it does not reach stay
+    # pending for the next run. At one request every 3s it covers up to ~300 pages, about a day of
+    # the configured scope; the three-hourly schedule gives eight of these a day.
+    operation-deadline: 15m
+    # PNCP throttles bursts, not a documented quota. Measured 2026-12-14: 12 requests in ~2s were
+    # answered and the 13th got a 429 with no Retry-After, refused for ~30s; 30 requests 3s apart
+    # were all answered. So: one request every 3s across the service, and after a 429 every
+    # request waits Retry-After or, since PNCP sends none, a minute. See RequestPacer.
+    min-request-interval: 3s
+    rate-limit-cooldown: 60s
     user-agent: "radar-pncp/0.1.0 (+https://github.com/furlanettoeduardo/radar-pncp)"
   enrichment:
     # Off unless asked for: a clone without a provider runs everything else, and starting the

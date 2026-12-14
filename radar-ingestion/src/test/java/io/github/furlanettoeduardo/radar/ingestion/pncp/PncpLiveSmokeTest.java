@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.github.furlanettoeduardo.radar.domain.common.BrazilianState;
 import io.github.furlanettoeduardo.radar.domain.procurement.Procurement;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.ZonedDateTime;
@@ -103,10 +104,12 @@ class PncpLiveSmokeTest {
             Duration.ofSeconds(5),
             Duration.ofSeconds(20),
             Duration.ofMinutes(2),
+            Duration.ZERO,
+            Duration.ofMillis(10),
             "radar-pncp/0.1.0 (+https://github.com/furlanettoeduardo/radar-pncp)");
 
     PncpPage page =
-        new PncpPageClient(properties)
+        new PncpPageClient(properties, Clock.systemUTC())
             .fetch(new PncpPageRequest(from, to, Optional.of(BrazilianState.SP), 6, 1));
 
     PncpProcurementMapper mapper = new PncpProcurementMapper();

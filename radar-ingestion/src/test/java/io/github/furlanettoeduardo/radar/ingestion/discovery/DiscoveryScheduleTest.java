@@ -80,6 +80,8 @@ class DiscoveryScheduleTest {
         pncp.connectTimeout(),
         pncp.readTimeout(),
         deadline,
+        pncp.minRequestInterval(),
+        pncp.rateLimitCooldown(),
         pncp.userAgent());
   }
 }
