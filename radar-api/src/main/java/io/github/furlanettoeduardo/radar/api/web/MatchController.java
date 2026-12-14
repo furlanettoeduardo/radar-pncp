@@ -8,6 +8,7 @@ import io.github.furlanettoeduardo.radar.domain.feedback.Verdict;
 import io.github.furlanettoeduardo.radar.domain.matching.MatchId;
 import io.github.furlanettoeduardo.radar.domain.matching.MatchReason;
 import io.github.furlanettoeduardo.radar.domain.matching.RuleOutcome;
+import io.github.furlanettoeduardo.radar.domain.matching.WeightingScheme;
 import io.github.furlanettoeduardo.radar.domain.port.FeedbackRepository;
 import io.github.furlanettoeduardo.radar.domain.port.MatchRepository;
 import io.github.furlanettoeduardo.radar.domain.profile.SearchProfileId;
@@ -38,7 +39,14 @@ public class MatchController {
 
   static final int MAX_LIMIT = 100;
 
-  record Reason(String rule, String outcome, int points, String reason) {
+  /** The scheme matching scores with: {@code ProcurementMatching} uses the standard one. */
+  private static final WeightingScheme WEIGHTS = WeightingScheme.standard();
+
+  /**
+   * One line of a breakdown. {@code weight} is the most the rule can give, so a client can show "15
+   * of 30" without keeping a copy of the weights that drifts from the scoring.
+   */
+  record Reason(String rule, String outcome, int points, int weight, String reason) {
     static Reason of(MatchReason reason) {
       String outcome =
           switch (reason.outcome()) {
@@ -50,7 +58,12 @@ public class MatchController {
                 // MatchReason refuses one: a disqualification ends scoring before a breakdown.
                 throw new IllegalStateException("a breakdown cannot hold a disqualification");
           };
-      return new Reason(reason.rule().name(), outcome, reason.points(), reason.reason());
+      return new Reason(
+          reason.rule().name(),
+          outcome,
+          reason.points(),
+          WEIGHTS.weightOf(reason.rule()),
+          reason.reason());
     }
   }
 
