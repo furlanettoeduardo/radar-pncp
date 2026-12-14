@@ -2,7 +2,9 @@
 # built from source inside their images, so no `mvn package` is required first.
 #
 # Memory budget mirrors the t3.micro target: 256 MB heap per JVM, 320 MB per container to leave
-# room for metaspace, thread stacks and direct buffers. In production PostgreSQL does not share
+# room for metaspace, thread stacks and direct buffers, and two CPUs per JVM, because a t3.micro has
+# two vCPUs and the JVM sizes its threads and pools from what it sees. The JVM flags are in each
+# image's JAVA_TOOL_OPTIONS; setting the variable here would replace them all. In production PostgreSQL does not share
 # the box with the services; here it does, which is why it is capped too.
 name: radar-pncp
 
@@ -42,10 +44,10 @@ services:
       # one can register companies; set it to try the API locally. See docs/api.md.
       RADAR_ADMIN_TOKEN: ${RADAR_ADMIN_TOKEN:-}
       RADAR_MATCHING_CRON: ${RADAR_MATCHING_CRON:-0 57 * * * *}
-      JAVA_TOOL_OPTIONS: -Xmx256m
     ports:
       - "${RADAR_API_PORT:-8080}:8080"
     mem_limit: 320m
+    cpus: 2
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://localhost:8080/actuator/health"]
       interval: 10s
@@ -108,13 +110,13 @@ services:
       # The schedules, overridable to see a whole cycle in minutes rather than hours. See README.
       RADAR_DISCOVERY_CRON: ${RADAR_DISCOVERY_CRON:-0 17 */3 * * *}
       RADAR_ENRICHMENT_CRON: ${RADAR_ENRICHMENT_CRON:-0 47 * * * *}
-      JAVA_TOOL_OPTIONS: -Xmx256m
     ports:
       - "${RADAR_INGESTION_PORT:-8081}:8081"
     # So host.docker.internal reaches the host's Ollama on Linux too; Docker Desktop has it already.
     extra_hosts:
       - "host.docker.internal:host-gateway"
     mem_limit: 320m
+    cpus: 2
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://localhost:8081/actuator/health"]
       interval: 10s

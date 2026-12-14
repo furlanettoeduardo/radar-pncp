@@ -76,9 +76,9 @@ services:
     environment:
       RADAR_DB_URL: jdbc:postgresql://${db_host}:5432/radar?sslmode=verify-full&sslrootcert=/certs/rds-ca.pem
       RADAR_DB_USERNAME: radar
-      # Exit on an OutOfMemoryError and let Docker restart the service, rather than limp on with
-      # a heap that can no longer be trusted.
-      JAVA_TOOL_OPTIONS: -Xmx256m -XX:+ExitOnOutOfMemoryError
+      # No JAVA_TOOL_OPTIONS: the image carries the memory caps and -XX:+ExitOnOutOfMemoryError,
+      # which lets Docker restart a service whose heap can no longer be trusted, and a value here
+      # would replace them all. See docs/configuration.md, "Stage 11".
     ports:
       - "127.0.0.1:8080:8080"
     mem_limit: 320m
@@ -115,7 +115,6 @@ services:
       RADAR_ENRICHMENT_CALLS_PER_DAY: "${enrichment_calls_per_day}"
       RADAR_ENRICHMENT_MODEL: ${enrichment_model}
       RADAR_ENRICHMENT_BASE_URL: https://api.groq.com/openai/v1
-      JAVA_TOOL_OPTIONS: -Xmx256m -XX:+ExitOnOutOfMemoryError
     ports:
       - "127.0.0.1:8081:8081"
     mem_limit: 320m

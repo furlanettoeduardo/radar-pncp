@@ -26,7 +26,7 @@ RUN mvn -B -ntp -Dmaven.wagon.http.retryHandler.count=3 -pl radar-api -am packag
 
 # ---------------------------------------------------------------------------
 # Runtime stage. JRE only, unprivileged user, 256 MB heap as the t3.micro budget
-# requires. JAVA_TOOL_OPTIONS is overridable from docker-compose.yml.
+# requires. JAVA_TOOL_OPTIONS below carries every JVM flag; compose files leave it alone.
 # ---------------------------------------------------------------------------
 FROM eclipse-temurin:21-jre-alpine
 RUN addgroup -S radar && adduser -S -G radar radar
@@ -34,5 +34,9 @@ WORKDIR /app
 COPY --from=build /workspace/radar-api/target/radar-api-*.jar /app/radar-api.jar
 USER radar
 EXPOSE 8080
-ENV JAVA_TOOL_OPTIONS="-Xmx256m"
+# The JVM's memory flags live here and only here: neither compose file sets JAVA_TOOL_OPTIONS,
+# because a value there replaces this one wholesale. The heap is not what grows; what lives beside
+# it is capped too, and C1 alone compiles less code into less memory. Measured and argued in
+# docs/configuration.md, "Stage 11"; JvmMemoryFlagsWiringTest keeps all four files agreeing.
+ENV JAVA_TOOL_OPTIONS="-Xmx256m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=64m -XX:MaxMetaspaceSize=128m -Xss512k -XX:MaxDirectMemorySize=64m -XX:+ExitOnOutOfMemoryError"
 ENTRYPOINT ["java", "-jar", "/app/radar-api.jar"]

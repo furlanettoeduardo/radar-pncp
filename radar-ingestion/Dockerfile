@@ -26,7 +26,7 @@ RUN mvn -B -ntp -Dmaven.wagon.http.retryHandler.count=3 -pl radar-ingestion -am 
 
 # ---------------------------------------------------------------------------
 # Runtime stage. JRE only, unprivileged user, 256 MB heap as the t3.micro budget
-# requires. JAVA_TOOL_OPTIONS carries the heap and is overridable from docker-compose.yml.
+# requires. JAVA_TOOL_OPTIONS below carries every JVM flag; compose files leave it alone.
 # ---------------------------------------------------------------------------
 FROM eclipse-temurin:21-jre-alpine
 RUN addgroup -S radar && adduser -S -G radar radar
@@ -34,7 +34,11 @@ WORKDIR /app
 COPY --from=build /workspace/radar-ingestion/target/radar-ingestion-*.jar /app/radar-ingestion.jar
 USER radar
 EXPOSE 8081
-ENV JAVA_TOOL_OPTIONS="-Xmx256m"
+# The JVM's memory flags live here and only here: neither compose file sets JAVA_TOOL_OPTIONS,
+# because a value there replaces this one wholesale. The heap is not what grows; what lives beside
+# it is capped too, and C1 alone compiles less code into less memory. Measured and argued in
+# docs/configuration.md, "Stage 11"; JvmMemoryFlagsWiringTest keeps all four files agreeing.
+ENV JAVA_TOOL_OPTIONS="-Xmx256m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=64m -XX:MaxMetaspaceSize=128m -Xss512k -XX:MaxDirectMemorySize=64m -XX:+ExitOnOutOfMemoryError"
 # --enable-preview lives on the command line, NOT in JAVA_TOOL_OPTIONS. StructuredTaskScope is a
 # preview API in Java 21 and its classfiles refuse to load without the flag, so this is not a
 # tunable: the image cannot run without it. Every layer above can replace an environment variable
