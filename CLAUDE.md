@@ -33,7 +33,8 @@ with an LLM, and matches them against company profiles.
 - radar-domain: pure domain model and business rules, zero framework dependencies
 - radar-ingestion: PNCP client, scheduler, SQS producer and consumer, LLM enrichment
 - radar-api: REST controllers, matching, auth. GraphQL was measured at +26.5 MiB and declined
-  (docs/adr/0018-a-rest-api-with-api-keys-and-no-graphql.md)
+  (docs/adr/0018-a-rest-api-with-api-keys-and-no-graphql.md). Also serves the web console as
+  static files at / (plain JavaScript, no build; docs/adr/0021-a-web-console-served-by-radar-api.md)
 - radar-shared: message contracts only, no framework. Records, nothing else.
   If Spring configuration ever needs to be shared, create a radar-spring-support
   module instead of putting it here.
@@ -42,6 +43,7 @@ with an LLM, and matches them against company profiles.
 - Build: mvn -q clean verify
 - Run locally: docker compose up
 - Integration tests: mvn -q verify -Pintegration (Testcontainers; LocalStack once SQS lands)
+- Web console tests: node --test "radar-api/src/test/js/*.test.mjs" (Node 22+, no packages)
 - Lint and format: mvn spotless:apply
 
 ## Conventions
