@@ -26,8 +26,10 @@ with an LLM, and matches them against company profiles.
   the build fails when an adapter and the schema drift apart. Operational SQL lives in
   db/operations and is executed by a test for the same reason.
 - Measure memory before merging anything into either service. Two JVMs share a 400 MiB ceiling
-  on a t3.micro and were last measured at 359.7 MiB (stage 06), so there is about 10% left. The
-  figures and the method are in docs/configuration.md.
+  on a t3.micro. Minutes after start they read 359.7 MiB (stage 06), but after almost six days
+  radar-ingestion alone read 296.6 MiB and the pair about 452 MiB: the heap grows to -Xmx and
+  stays. Heap sizing has to be settled before production. The figures and the method are in
+  docs/configuration.md.
 
 ## Modules
 - radar-domain: pure domain model and business rules, zero framework dependencies

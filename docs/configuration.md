@@ -525,6 +525,42 @@ instance, after the first apply (infra/README.md), has to settle this before the
 Stage 07 adds the HTTP API to `radar-api`, the lighter of the two. **Whatever is added next should
 be measured before it is merged, not after**, which is how the SDK was caught.
 
+### Stage 09: the web console, measured as an A/B
+
+Measured 2026-12-14 on the same compose stack, the `radar-api` image built from `main` and then the
+one with the console, each recreated, given a minute, then read eight times 30 seconds apart while
+the console's five files, the profile list and a page of matches were requested before every
+reading:
+
+| `radar-api` image | Readings | Median |
+| --- | --- | --- |
+| `main`, without the console | 157.6 to 160.4 MiB | **158.6 MiB** |
+| With the console | 154.3 to 157.7 MiB | **155.9 MiB** |
+
+No measurable cost: the difference is inside run-to-run noise, as expected of a few static files
+served by a resource handler the service already had. See
+[ADR 0021](adr/0021-a-web-console-served-by-radar-api.md).
+
+### Observation, 2026-12-14: radar-ingestion after almost six days
+
+The same stack had been up since 2026-12-08, with enrichment and discovery on short local
+schedules. **radar-ingestion read 296.6 MiB** (`ps` inside the container: 314 MB resident), against
+its 320 MiB container limit and the 199.5 MiB read after the longer run above. Nothing about
+radar-ingestion changed in between, and it read the same before and after Ollama was stopped for
+this measurement.
+
+With `-Xmx256m` the heap is allowed to grow that far, and it is not handed back: the short
+measurements in this document were all taken before the heap had grown. Taken with radar-api's
+reading above, **both JVMs come to about 452 MiB, over the 400 MiB ceiling.** This is the
+production risk to settle before the first apply, not after it:
+
+- size the heap to what the service needs rather than to the ceiling (a lower `-Xmx`, measured
+  over days, not minutes), and cap what lives outside it (metaspace, thread stacks, direct
+  buffers), for both services;
+- or let the JVM return unused heap (G1's periodic collection), and measure whether that holds;
+- then measure for days on the real instance, as infra/README.md already asks for the first
+  apply.
+
 Only the two JVMs count toward the ceiling. Postgres is RDS in production and LocalStack does not
 exist there; both appear above only because `docker compose up` runs the whole thing locally.
 
