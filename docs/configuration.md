@@ -551,6 +551,19 @@ No measurable cost: the difference is inside run-to-run noise, as expected of a 
 served by a resource handler the service already had. See
 [ADR 0021](adr/0021-a-web-console-served-by-radar-api.md).
 
+### Stage 10: paced PNCP requests
+
+Measured 2026-12-14 on the compose stack with the stage 10 image, discovery every ten minutes,
+eight readings 30 seconds apart from a minute after start. Before the first discovery run
+radar-ingestion read **200.7 to 201.9 MiB**, in line with the 194 to 199 MiB of stages 06 and 07
+at the same age: a class with two longs and a lock costs nothing measurable.
+
+Then discovery ran against the real PNCP for the first time in days, with no 429, and stored 547
+new notices in a few minutes. radar-ingestion went to **240 MiB within two minutes and 281.5 MiB
+after ten**, with a committed heap of only 56 MiB. That growth is outside the heap and predates
+this stage, which only made it visible by letting discovery work; it is the subject of the next
+section.
+
 ### Observation, 2026-12-14: radar-ingestion after almost six days
 
 The same stack had been up since 2026-12-08, with enrichment and discovery on short local
