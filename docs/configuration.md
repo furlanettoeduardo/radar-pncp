@@ -587,6 +587,72 @@ production risk to settle before the first apply, not after it:
 Only the two JVMs count toward the ceiling. Postgres is RDS in production and LocalStack does not
 exist there; both appear above only because `docker compose up` runs the whole thing locally.
 
+**Corrected the same day by stage 11, below: the heap was not what grew.** Read with `jcmd` from a
+sidecar, the six day old process had a committed heap of 64 MiB, a quarter of `-Xmx`. The rest was
+outside the heap.
+
+### Stage 11: the JVM's own memory, capped, measured as an A/B
+
+**What grows.** Native Memory Tracking on radar-ingestion, during and after one full day of
+discovery (734 notices fetched and published, plus the consumer storing them):
+
+| | Before (`-Xmx256m` only, 12 CPUs visible) | After (stage 11 flags, 2 CPUs) |
+| --- | --- | --- |
+| Container, `docker stats` | **301.6 MiB**, against a 320 MiB limit | **210.3 MiB** |
+| Java heap, committed | 70 MiB | 66 MiB |
+| Metaspace | 63 MiB | 53 MiB |
+| Code cache | 40 MiB | 21 MiB |
+| Other (direct buffers) | 41 MiB | 8 MiB |
+| Threads | 78 | 56 |
+| NMT total, committed | 273 MiB | 205 MiB |
+
+Same image, same workload, the stage 10 code. One process each, run one after the other, with
+today's chunks reset to pending and the discovery lock cleared before each, so both runs fetched
+the same 734 notices; readings every 30 seconds through the run and two minutes after it.
+
+**Why.** Three things lived outside the heap and were sized by the machine rather than by the
+service:
+
+- **Netty's pooled direct buffers.** The AWS SDK's asynchronous SQS client runs on Netty, which
+  gives every event loop thread its own buffer arena and makes twice as many threads as it sees
+  processors. The developer machine shows the container twelve; a t3.micro has two.
+- **The JIT.** Tiered compilation keeps profiled and optimised copies of hot code. C1 alone
+  compiles less, into half the code cache. These are I/O-bound services: a request waits on PNCP,
+  SQS, PostgreSQL or the model, never on the CPU.
+- **Thread stacks and metaspace**, unbounded by default.
+
+**The decision**, in each image's `JAVA_TOOL_OPTIONS` and nowhere else:
+
+| Flag | Why |
+| --- | --- |
+| `-Xmx256m` | Unchanged, as CLAUDE.md fixes it. The heap is not the problem: it stays at a quarter of this. |
+| `-XX:+UseSerialGC` | What the JVM already picks under 1792 MB; written down so a bigger box cannot change it. |
+| `-XX:TieredStopAtLevel=1` | C1 only: half the code cache, no C2 compiler threads. |
+| `-XX:ReservedCodeCacheSize=64m` | Three times what C1 used. |
+| `-XX:MaxMetaspaceSize=128m` | Over twice what either service uses; a leak fails loudly instead of eating the box. |
+| `-Xss512k` | Half the default stack for platform threads; virtual threads do not use it. |
+| `-XX:MaxDirectMemorySize=64m` | Eight times what Netty used with two processors. Netty takes its own limit from this. |
+| `-XX:+ExitOnOutOfMemoryError` | Was only in the production compose file; a cap that is hit should restart the service, which `restart: unless-stopped` does. |
+
+And `cpus: 2` on both JVM services in the local compose file. Production already has two vCPUs, so
+this changes nothing there; locally it makes every measurement in this document a measurement of
+the program that will run on the instance. Before it, local readings overstated the native side by
+tens of MiB.
+
+Neither compose file sets `JAVA_TOOL_OPTIONS` any more. The variable replaces the image's value
+wholesale, and keeping the flags in three places is how one copy would have drifted.
+`JvmMemoryFlagsWiringTest` holds all four files to this.
+
+**radar-api**, the same flags, measured as an A/B with the console's files, the profile list and
+every profile's matches requested before each of eight readings 30 seconds apart, and one matching
+run inside each window: **159.3 MiB before** (156.5 to 167.8), **130.6 MiB after** (128.9 to
+135.1), medians.
+
+**Both JVMs: 340.9 MiB**, radar-ingestion at the end of a full day's discovery plus radar-api under
+load, against the 400 MiB ceiling; the same two readings were 460.9 MiB before. CPU cost: a discovery run is paced at one
+request every three seconds and took the same time in both configurations. The figure that has to
+hold is still the one on the instance, over days: infra/README.md asks for it at the first apply.
+
 ## Scoring — the domain
 
 | Setting | Value | Label | Basis |
