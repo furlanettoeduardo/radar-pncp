@@ -195,7 +195,10 @@ class ControllersTest {
 
     mvc.perform(as(ME, get("/api/v1/profiles/" + profile.id().value() + "/matches")))
         .andExpect(status().isOk())
+        .andExpect(jsonPath("$.data[0].reasons[0].points").value(30))
+        .andExpect(jsonPath("$.data[0].reasons[0].weight").value(30))
         .andExpect(jsonPath("$.data[0].reasons[1].outcome").value("PENDING"))
+        .andExpect(jsonPath("$.data[0].reasons[2].weight").value(15))
         .andExpect(jsonPath("$.data[0].reasons[2].outcome").value("UNAVAILABLE"))
         .andExpect(jsonPath("$.data[0].reasons[3].outcome").value("SILENT"))
         .andExpect(jsonPath("$.data[0].feedback").value("RELEVANT"))

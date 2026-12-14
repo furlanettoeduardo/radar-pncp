@@ -24,6 +24,13 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          # The web console's files: the browser revalidates every time (a 304 when unchanged), so
+          # a deploy is picked up on the next load instead of whenever a heuristic cache expires.
+          no-cache: true
 
 radar:
   # The operator's token, for registering companies and issuing their keys. Read from the

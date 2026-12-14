@@ -26,14 +26,17 @@ with an LLM, and matches them against company profiles.
   the build fails when an adapter and the schema drift apart. Operational SQL lives in
   db/operations and is executed by a test for the same reason.
 - Measure memory before merging anything into either service. Two JVMs share a 400 MiB ceiling
-  on a t3.micro and were last measured at 359.7 MiB (stage 06), so there is about 10% left. The
-  figures and the method are in docs/configuration.md.
+  on a t3.micro. Minutes after start they read 359.7 MiB (stage 06), but after almost six days
+  radar-ingestion alone read 296.6 MiB and the pair about 452 MiB: the heap grows to -Xmx and
+  stays. Heap sizing has to be settled before production. The figures and the method are in
+  docs/configuration.md.
 
 ## Modules
 - radar-domain: pure domain model and business rules, zero framework dependencies
 - radar-ingestion: PNCP client, scheduler, SQS producer and consumer, LLM enrichment
 - radar-api: REST controllers, matching, auth. GraphQL was measured at +26.5 MiB and declined
-  (docs/adr/0018-a-rest-api-with-api-keys-and-no-graphql.md)
+  (docs/adr/0018-a-rest-api-with-api-keys-and-no-graphql.md). Also serves the web console as
+  static files at / (plain JavaScript, no build; docs/adr/0021-a-web-console-served-by-radar-api.md)
 - radar-shared: message contracts only, no framework. Records, nothing else.
   If Spring configuration ever needs to be shared, create a radar-spring-support
   module instead of putting it here.
@@ -42,6 +45,7 @@ with an LLM, and matches them against company profiles.
 - Build: mvn -q clean verify
 - Run locally: docker compose up
 - Integration tests: mvn -q verify -Pintegration (Testcontainers; LocalStack once SQS lands)
+- Web console tests: node --test "radar-api/src/test/js/*.test.mjs" (Node 22+, no packages)
 - Lint and format: mvn spotless:apply
 
 ## Conventions

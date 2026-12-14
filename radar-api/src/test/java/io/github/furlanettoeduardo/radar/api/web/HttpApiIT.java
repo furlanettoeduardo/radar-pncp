@@ -374,4 +374,23 @@ class HttpApiIT {
         .doesNotContain("because")
         .doesNotContain("\"");
   }
+
+  @Test
+  @DisplayName("the web console is served at the root, under the same headers, and opens nothing")
+  void theConsoleIsServedAtTheRoot() throws Exception {
+    ResponseEntity<String> page = http.getForEntity("/", String.class);
+    assertThat(page.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(page.getHeaders().getContentType()).isNotNull();
+    assertThat(page.getHeaders().getContentType().isCompatibleWith(MediaType.TEXT_HTML)).isTrue();
+    assertThat(page.getBody()).contains("<script type=\"module\" src=\"js/app.js\">");
+    assertThat(page.getHeaders().getFirst("Content-Security-Policy")).contains("script-src 'self'");
+
+    ResponseEntity<String> script = http.getForEntity("/js/app.js", String.class);
+    assertThat(script.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(script.getHeaders().getContentType().toString()).contains("javascript");
+
+    ResponseEntity<String> api = call(HttpMethod.GET, "/api/v1/profiles", null, null);
+    assertThat(api.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    assertThat(api.getHeaders().getCacheControl()).isEqualTo("no-store");
+  }
 }

@@ -1,6 +1,8 @@
 # HTTP API
 
-`radar-api`, port 8080. Every path below is under `/api/v1` and needs
+`radar-api`, port 8080. A web console for companies and the operator is served at `/` on the same
+port ([ADR 0021](adr/0021-a-web-console-served-by-radar-api.md)); it uses exactly the endpoints
+below. Every path below is under `/api/v1` and needs
 `Authorization: Bearer <token>`. Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
 problem document (`application/problem+json`) with a stable `code`. The design is in
 [ADR 0018](adr/0018-a-rest-api-with-api-keys-and-no-graphql.md).
@@ -14,6 +16,9 @@ problem document (`application/problem+json`) with a stable `code`. The design i
 | `limit_reached` | 409 | A company already has 20 profiles. |
 | `too_large` | 413 | A request body over 64 KiB. |
 | `internal_error` | 500 | Anything else. Nothing about the inside of the service is shown. |
+
+Every answer under `/api/` is `Cache-Control: no-store`, and every response, the console's files
+included, carries a content security policy that lets a page run only this origin's scripts.
 
 ## Operator endpoints
 
@@ -95,7 +100,7 @@ closed are history).
       "provisional": false,
       "evaluatedAt": "2026-12-08T18:30:30.001290Z",
       "reasons": [
-        { "rule": "KEYWORD", "outcome": "CONTRIBUTED", "points": 30,
+        { "rule": "KEYWORD", "outcome": "CONTRIBUTED", "points": 30, "weight": 30,
           "reason": "matched 1 of 1 keywords: notebooks" }
       ],
       "procurement": {
@@ -117,6 +122,8 @@ closed are history).
   enrichment fills in. Such a score can still rise; see
   [ADR 0006](adr/0006-separate-pending-inputs-from-unavailable-ones.md).
 - `evidenceCoverage` is the share of the weight that could be evaluated.
+- `weight` is the most a rule can give, so `points` reads as "15 of 30" without a client keeping
+  its own copy of the weights.
 - `feedback` is the caller's latest verdict, or `null`.
 
 ### `POST /matches/{id}/feedback`
