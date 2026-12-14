@@ -44,6 +44,19 @@ services:
       # one can register companies; set it to try the API locally. See docs/api.md.
       RADAR_ADMIN_TOKEN: ${RADAR_ADMIN_TOKEN:-}
       RADAR_MATCHING_CRON: ${RADAR_MATCHING_CRON:-0 57 * * * *}
+      # Match digests by email, off by default. Locally they go to Mailpit below, whose inbox is
+      # at http://localhost:8025: RADAR_NOTIFICATIONS_ENABLED=true docker compose up. For Resend,
+      # point RADAR_SMTP_* at smtp.resend.com (docs/configuration.md).
+      RADAR_NOTIFICATIONS_ENABLED: ${RADAR_NOTIFICATIONS_ENABLED:-false}
+      RADAR_NOTIFICATIONS_CRON: ${RADAR_NOTIFICATIONS_CRON:-0 10 8,13,18 * * *}
+      RADAR_MAIL_FROM: ${RADAR_MAIL_FROM:-radar@radar.localhost}
+      RADAR_CONSOLE_URL: ${RADAR_CONSOLE_URL:-http://localhost:8080/}
+      RADAR_SMTP_HOST: ${RADAR_SMTP_HOST:-mailpit}
+      RADAR_SMTP_PORT: ${RADAR_SMTP_PORT:-1025}
+      RADAR_SMTP_USERNAME: ${RADAR_SMTP_USERNAME:-}
+      RADAR_SMTP_PASSWORD: ${RADAR_SMTP_PASSWORD:-}
+      RADAR_SMTP_STARTTLS: ${RADAR_SMTP_STARTTLS:-false}
+      RADAR_SMTP_SSL: ${RADAR_SMTP_SSL:-false}
     ports:
       - "${RADAR_API_PORT:-8080}:8080"
     mem_limit: 320m
@@ -54,6 +67,15 @@ services:
       timeout: 5s
       retries: 12
       start_period: 45s
+
+  mailpit:
+    # A local mail server that keeps every message instead of delivering it: digests sent by
+    # radar-api land in its inbox at http://localhost:8025, and nobody real receives anything.
+    image: axllent/mailpit:v1.21
+    container_name: radar-mailpit
+    ports:
+      - "${RADAR_MAILPIT_PORT:-8025}:8025"
+    mem_limit: 64m
 
   localstack:
     # Local SQS. Production talks to real SQS in us-east-1; only the endpoint differs, which is why

@@ -417,6 +417,29 @@ Notices times profiles evaluations, all in memory, and writes only for pairs tha
 At the measured SP intake the open window is a few thousand notices: with ten profiles, tens of
 thousands of evaluations an hour, which is milliseconds of CPU. The design limit is in the ADR.
 
+## Notifications — `radar.notifications.*`
+
+The match digests by email, in `radar-api`. The design is in
+[ADR 0023](adr/0023-match-digests-by-email-over-plain-smtp.md).
+
+| Property | Value | Status | Why |
+| --- | --- | --- | --- |
+| `enabled` | **`false`** | **Load-bearing default** | Sending needs a relay and a verified sender. Switched on, a missing `from`, `smtp.host` or `console-url` stops the startup rather than the first run. |
+| `cron` | `0 10 8,13,18 * * *` | **Reasoned** | Thirteen minutes after matching's `:57`, three times a day. A dispensa's window is days, so hourly would gain hours and cost up to twenty-four messages a day. |
+| `from` | `${RADAR_MAIL_FROM:}` | **Required when on** | With Resend, an address on a domain verified there; otherwise Resend sends only to the account owner. |
+| `console-url` | blank | **Required when on** | Linked from every digest; an absolute http or https address. No default, so a digest never links to somebody's localhost. |
+| `smtp.host`, `smtp.port` | blank, `587` | **Required when on** | Resend is `smtp.resend.com`, 587 with STARTTLS or 465 with SSL. |
+| `smtp.username`, `smtp.password` | blank | **Secret** | Resend: user `resend`, an API key as the password. Blank username means no authentication, as Mailpit locally. |
+| `smtp.start-tls`, `smtp.ssl` | `true`, `false` | **Reasoned, checked at startup** | STARTTLS is required, not opportunistic, so a relay that cannot upgrade is refused rather than spoken to in clear; `ssl` is for port 465, which accepts nothing else. One or the other, never both, and credentials are refused on a connection with neither. Server identity is checked either way. |
+| digest size | 20 entries | **Reasoned** | One screen of a phone's mail app. The rest is counted and covered, not held back. |
+| SMTP timeouts | 10s connect, read and write | **Reasoned** | A relay slower than that is down for this run; the next one is hours away and nothing is lost. |
+
+Locally, `docker compose` runs Mailpit, which keeps every message instead of delivering it:
+`RADAR_NOTIFICATIONS_ENABLED=true docker compose up`, then read the digests at
+<http://localhost:8025>. For Resend, set `RADAR_SMTP_HOST=smtp.resend.com`,
+`RADAR_SMTP_PORT=587`, `RADAR_SMTP_STARTTLS=true`, `RADAR_SMTP_USERNAME=resend`,
+`RADAR_SMTP_PASSWORD=<api key>` and `RADAR_MAIL_FROM=<address on the verified domain>`.
+
 ## HTTP API — `radar.admin-token`
 
 | Property | Value | Status | Why |
@@ -652,6 +675,31 @@ run inside each window: **159.3 MiB before** (156.5 to 167.8), **130.6 MiB after
 load, against the 400 MiB ceiling; the same two readings were 460.9 MiB before. CPU cost: a discovery run is paced at one
 request every three seconds and took the same time in both configurations. The figure that has to
 hold is still the one on the instance, over days: infra/README.md asks for it at the first apply.
+
+### Stage 12: match digests, measured three ways and with NMT
+
+radar-api only; radar-ingestion is unchanged. The same load as stage 11 (the console's files, the
+profile list, every profile's matches, then a reading, eight times 30 seconds apart, a matching run
+inside each window), against the local database's real data: 854 notices, three profiles, one
+company. With notifications on, the cron ran every two minutes into Mailpit, and the first run sent
+a real digest of 59 notices.
+
+| radar-api | Median of eight readings | Range |
+| --- | --- | --- |
+| main (stage 11), no notifications | 134.6 MiB | 129.0 to 135.7 |
+| stage 12, notifications off | 135.1 MiB | 134.1 to 135.6 |
+| stage 12, notifications on, first boot on V9 | 147.9 MiB | 144.0 to 148.4 |
+
+Off, the stage costs nothing. On, the first reading was 13 MiB higher, so the same two
+configurations were measured again with `-XX:NativeMemoryTracking=summary`, the schema already at
+V9 and a digest sent in the window: **132 MB committed both times**, the heap at 38 and 39 MB,
+Metaspace at 38 and 37 MB, 27 threads each. Jakarta Mail costs about 1 MB of Metaspace. The 13 MiB
+belong to the boot that ran the V9 migration, the first digest and a matching run back to back:
+the Serial collector grew the heap for them and does not hand it back. That is the reading the
+budget keeps, to be safe.
+
+**Both JVMs, worst case: 358.7 MiB**, stage 11's 340.9 with radar-api's 130.6 replaced by 148.4, the
+highest reading here, against the 400 MiB ceiling.
 
 ## Scoring — the domain
 

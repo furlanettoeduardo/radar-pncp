@@ -1,6 +1,8 @@
 package io.github.furlanettoeduardo.radar.api.persistence;
 
 import io.github.furlanettoeduardo.radar.api.matching.ScoringSubjects;
+import io.github.furlanettoeduardo.radar.api.notification.NotificationSettings;
+import io.github.furlanettoeduardo.radar.api.notification.PendingNotifications;
 import io.github.furlanettoeduardo.radar.domain.port.CompanyRepository;
 import io.github.furlanettoeduardo.radar.domain.port.FeedbackRepository;
 import io.github.furlanettoeduardo.radar.domain.port.MatchRepository;
@@ -45,5 +47,15 @@ public class PersistenceConfiguration {
   @Bean
   ScoringSubjects scoringSubjects(JdbcClient jdbcClient) {
     return new JdbcScoringSubjects(jdbcClient);
+  }
+
+  @Bean
+  NotificationSettings notificationSettings(JdbcClient jdbcClient) {
+    return new JdbcNotificationSettings(jdbcClient);
+  }
+
+  @Bean
+  PendingNotifications pendingNotifications(JdbcClient jdbcClient) {
+    return new JdbcPendingNotifications(jdbcClient);
   }
 }

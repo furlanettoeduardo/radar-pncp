@@ -42,6 +42,24 @@ radar:
     enabled: ${RADAR_MATCHING_ENABLED:true}
     # Hourly, ten minutes after enrichment's :47, so a notice classified this hour scores this hour.
     cron: ${RADAR_MATCHING_CRON:0 57 * * * *}
+  notifications:
+    # Match digests by email, off by default: sending needs a relay and a verified sender. See
+    # ADR 0023 and docs/configuration.md. Switched on, a missing setting below stops the startup.
+    enabled: ${RADAR_NOTIFICATIONS_ENABLED:false}
+    # 08:10, 13:10 and 18:10 in Brasilia, thirteen minutes after matching's :57.
+    cron: ${RADAR_NOTIFICATIONS_CRON:0 10 8,13,18 * * *}
+    # With Resend, an address on a domain verified there.
+    from: ${RADAR_MAIL_FROM:}
+    # Linked from every digest. No default: a digest must never link to somebody's localhost.
+    console-url: ${RADAR_CONSOLE_URL:}
+    smtp:
+      # Resend: smtp.resend.com, 587 with STARTTLS, user "resend", an API key as the password.
+      host: ${RADAR_SMTP_HOST:}
+      port: ${RADAR_SMTP_PORT:587}
+      username: ${RADAR_SMTP_USERNAME:}
+      password: ${RADAR_SMTP_PASSWORD:}
+      start-tls: ${RADAR_SMTP_STARTTLS:true}
+      ssl: ${RADAR_SMTP_SSL:false}
 
 server:
   port: ${SERVER_PORT:8080}

@@ -29,7 +29,8 @@ with an LLM, and matches them against company profiles.
   on a t3.micro. What grew was never the heap but what lives beside it (direct buffers, JIT code,
   metaspace), sized by the CPUs the JVM sees. The flags that cap it live only in each Dockerfile's
   JAVA_TOOL_OPTIONS, never in a compose file, and local compose gives each JVM the instance's two
-  CPUs: 340.9 MiB for the pair after a full day's discovery (stage 11). Measure under real load,
+  CPUs: 340.9 MiB for the pair after a full day's discovery (stage 11), 358.7 MiB worst case with
+  email digests on (stage 12). Measure under real load,
   A/B, with NMT. The figures and the method are in docs/configuration.md.
 
 ## Modules
