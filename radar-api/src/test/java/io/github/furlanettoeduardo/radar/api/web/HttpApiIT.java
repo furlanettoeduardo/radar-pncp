@@ -393,4 +393,43 @@ class HttpApiIT {
     assertThat(api.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
     assertThat(api.getHeaders().getCacheControl()).isEqualTo("no-store");
   }
+
+  @Test
+  @DisplayName("a company sets where its digests go, reads it back, and clears it to stop them")
+  void notificationAddress() throws Exception {
+    String key = registerCompany("57.913.468/0001-94");
+
+    assertThat(
+            json(call(HttpMethod.GET, "/api/v1/company/notifications", key, null))
+                .get("email")
+                .isNull())
+        .isTrue();
+
+    ResponseEntity<String> set =
+        call(
+            HttpMethod.PUT,
+            "/api/v1/company/notifications",
+            key,
+            "{\"email\": \"compras@empresa.com.br\"}");
+    assertThat(set.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(
+            json(call(HttpMethod.GET, "/api/v1/company/notifications", key, null))
+                .path("email")
+                .asText())
+        .isEqualTo("compras@empresa.com.br");
+
+    ResponseEntity<String> refused =
+        call(HttpMethod.PUT, "/api/v1/company/notifications", key, "{\"email\": \"x\"}");
+    assertThat(refused.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
+    call(HttpMethod.PUT, "/api/v1/company/notifications", key, "{\"email\": null}");
+    assertThat(
+            json(call(HttpMethod.GET, "/api/v1/company/notifications", key, null))
+                .get("email")
+                .isNull())
+        .isTrue();
+
+    assertThat(call(HttpMethod.GET, "/api/v1/company/notifications", null, null).getStatusCode())
+        .isEqualTo(HttpStatus.UNAUTHORIZED);
+  }
 }

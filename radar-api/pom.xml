@@ -56,6 +56,15 @@
       <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
     <!--
+      Match digests by plain SMTP (ADR 0023): one protocol reaches Resend, a company's own server,
+      Amazon SES or any other relay, so the provider is configuration and not code. Jakarta Mail
+      only; its classes load only when notifications are switched on.
+    -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-mail</artifactId>
+    </dependency>
+    <!--
       starter-jdbc, not starter-data-jpa: nothing is mapped yet and Hibernate would cost
       roughly 40 MB of the 256 MB heap for no benefit. Revisit when entities appear.
     -->
