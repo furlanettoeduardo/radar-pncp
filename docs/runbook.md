@@ -232,6 +232,37 @@ GROUP BY m.procurement_control_number ORDER BY best_ceiling DESC LIMIT 20;
 To pause matching, set `RADAR_MATCHING_ENABLED=false` and restart `radar-api`. Matches already kept
 stay as they were last scored.
 
+## Notifications
+
+The match digests by email, in `radar-api`; the design is in
+[ADR 0023](adr/0023-match-digests-by-email-over-plain-smtp.md) and the settings in
+[configuration.md](configuration.md).
+
+`radar.notifications.digests`, by `outcome`: `delivered`, `rejected` (the server refused that
+recipient; the company is tried again next run) and `unavailable` (the server could not be used; the
+run stopped). Alert on `rejected` staying above zero across runs: a refused address is retried
+three times a day and never fixes itself. Each run logs one line with the counts and, if it stopped, why. A digest delivered but
+not recorded is logged as an error and may be repeated once; nothing is lost.
+
+```sql
+-- Companies receiving digests, and when each was last told something.
+SELECT c.cnpj, c.notification_email, max(n.notified_at) AS last_digest
+FROM company c LEFT JOIN match_notification n ON n.company_id = c.id
+WHERE c.notification_email IS NOT NULL GROUP BY c.cnpj, c.notification_email;
+
+-- What the next run would send, per company.
+SELECT sp.company_id, count(*) AS pending
+FROM match m JOIN search_profile sp ON sp.id = m.profile_id
+JOIN procurement p ON p.control_number = m.procurement_control_number
+WHERE m.status = 'MATCHED' AND p.proposal_closes_at > now()
+  AND NOT EXISTS (SELECT 1 FROM match_notification n WHERE n.match_id = m.id)
+GROUP BY sp.company_id;
+```
+
+To pause digests, set `RADAR_NOTIFICATIONS_ENABLED=false` and restart `radar-api`; matches found
+meanwhile are sent in the first digest after it is switched back on, if their notices are still open.
+A company that wants no more email clears its address in the console's Notificações screen.
+
 ## The HTTP API
 
 The reference is [api.md](api.md); the design is in

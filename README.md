@@ -11,7 +11,8 @@ every dependency and every AWS service in this repository had to earn its place 
 > segments each open notice belongs to, within a ceiling on calls, and an hourly matching run scores
 > every open notice against every company's search profile. Companies manage their profiles and read
 > their matches, with the reasons behind each score, through a REST API authenticated with
-> per-company keys ([docs/api.md](docs/api.md)). The AWS footprint is Terraform in
+> per-company keys ([docs/api.md](docs/api.md)), and can have a digest of new matches emailed to them
+> three times a day over any SMTP relay ([ADR 0023](docs/adr/0023-match-digests-by-email-over-plain-smtp.md)). The AWS footprint is Terraform in
 > [infra/](infra/README.md), checked by CI on every push and not yet applied. See
 > [docs/architecture.md](docs/architecture.md) for what is built,
 > [docs/configuration.md](docs/configuration.md) for which of the numbers are evidence,
@@ -74,6 +75,7 @@ Once the stack is up:
 | <http://localhost:8080/actuator/info> | radar-api |
 | <http://localhost:8081/actuator/health> | radar-ingestion |
 | <http://localhost:8081/actuator/info> | radar-ingestion |
+| <http://localhost:8025> | Mailpit: the digests radar-api sent, with `RADAR_NOTIFICATIONS_ENABLED=true` |
 | `localhost:5432`, database `radar`, user `radar` | PostgreSQL |
 
 To try enrichment locally, run [Ollama](https://ollama.com) on the host, pull a small model, and

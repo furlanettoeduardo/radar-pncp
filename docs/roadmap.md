@@ -20,25 +20,13 @@ under real load ([configuration.md](configuration.md)).
 | 09 | Web console | #31 |
 | 10 | PNCP requests paced across the service | #32 |
 | 11 | JVM native memory capped | #33 |
+| 12 | Match digests by email, over plain SMTP ([ADR 0023](adr/0023-match-digests-by-email-over-plain-smtp.md)) | #35 |
 
 ## Next
 
-These come from what the system does not do yet, as seen from a company using it: it finds
+These come from what the system did not do yet, as seen from a company using it: it found
 opportunities, but only in São Paulo, only by the notice's one-line object, and only for someone
-who opens the console to look.
-
-### Stage 12: tell the company when something new matches
-
-A company finds out about a match only by opening the console or calling the API. For a
-dispensa, whose proposal window is a few working days, a match nobody looks at is a match lost.
-
-- A notification address per company, set by the operator, and an opt-out.
-- A digest after each matching run: only matches not notified before, only notices still open,
-  one message per company, never one per match.
-- Delivery behind a port in the domain, so the provider is an adapter.
-- **Decision needed before building the adapter:** the delivery provider and whether it adds a
-  runtime dependency. Plain SMTP works with every provider (Amazon SES, Brevo, Resend, any host)
-  and does not tie the project to one cloud.
+who opened the console to look. Stage 12 closed the last of those.
 
 ### Stage 13: cover more than São Paulo
 
@@ -51,8 +39,8 @@ the enrichment call ceiling, and storage.
   more than it was when [ADR 0010](adr/0010-ingestion-runs-daily.md) kept 10.
 - Price each added state in requests, run time, classifications per day and database growth before
   turning it on.
-- **Decision needed:** which states. National scope is the upper bound and has its own arithmetic
-  in ADR 0010.
+- **Decided 2026-12-14: every state.** National scope is the case ADR 0010 left as a design limit,
+  so this stage starts from its arithmetic.
 
 ### Stage 14: match on the items, not only the object
 
@@ -61,18 +49,42 @@ is actually being bought. PNCP serves the items per notice (`docs/samples/portal
 
 - Fetch the items of each open notice once, store them, and let the keyword rule read them.
 - Show the items that matched in the console's breakdown.
-- **Decision needed:** this adds one PNCP request per notice, a change to the contract assumptions
-  this project makes, and it competes with stage 13 for the same paced request budget.
+- **Decided 2026-12-14: approved**, at one PNCP request per notice. It competes with stage 13 for
+  the same paced request budget, so it is sized after national discovery is measured.
 
-### Stage 15: run off AWS without rewriting anything
+### Stage 15: move to Oracle Cloud
 
-Optional, if the project leaves AWS. SQS is the only AWS service the code depends on; PostgreSQL,
-Groq or Ollama, and Docker Compose run anywhere.
+**Decided 2026-12-14: the project leaves AWS for Oracle Cloud's Always Free tier.** SQS is the only
+AWS service the code depends on; PostgreSQL, Groq or Ollama, and Docker Compose run anywhere. Always
+Free's Ampere instances are ARM, so the images must be built for arm64 as well.
 
 - A PostgreSQL-backed queue adapter behind the existing ports, chosen by configuration, keeping the
   consumer's poison and transient classification.
-- A compose file for a single VPS, without LocalStack.
-- **Decision needed:** where it would run.
+- A compose file for a single VM, PostgreSQL in a container next to the services, without
+  LocalStack.
+- Multi-architecture images (amd64 and arm64) from CI.
+- Infrastructure for the Oracle instance, replacing `infra/terraform`'s AWS resources, and an ADR
+  superseding [ADR 0011](adr/0011-aws-region-us-east-1.md) and
+  [ADR 0019](adr/0019-one-instance-rds-and-sqs-in-the-default-vpc.md).
+
+## Later: from a working radar to a product
+
+After stage 15 the radar is technically level with the entry tier of the paid alert services:
+national coverage, item-level matching, email digests, explained scores. What separates it from a
+product a company would pay for, recorded on 2026-12-14 to be worked on later:
+
+1. **Coverage beyond PNCP.** Under Lei 14.133/2021 (art. 176), municipalities of up to 20,000
+   inhabitants have until April 2027 to publish on PNCP. Until then part of the small procurements
+   appears only on municipal or private portals, which the paid services already read.
+2. **Everything before matching.** Self-service sign-up (today the operator registers every
+   company), billing and subscriptions, terms of use and a privacy policy under the LGPD, and a
+   domain of our own with verified sending (SPF and DKIM) so digests do not land in spam.
+3. **Everything after matching.** WhatsApp alerts, several users per company, price history from
+   past contracts, bid automation, and document management for the habilitação.
+4. **Operations.** Support, monitoring a customer can rely on, and a service level worth paying for.
+
+Before investing in any of these, a free pilot with five to ten real companies in one segment
+should show whether the matching is right.
 
 ## Not planned
 

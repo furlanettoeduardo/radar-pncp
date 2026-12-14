@@ -55,6 +55,17 @@ Authenticated with the company's own key. Everything is scoped to the calling co
 
 The calling company: `{ "id", "cnpj", "primaryCnae", "state" }`.
 
+### `GET /company/notifications` and `PUT /company/notifications`
+
+Where the company's match digests go: `{ "email": "compras@empresa.com.br" }`, or `{ "email": null }`
+when it receives none. `PUT` with an address sets it, and with `null` or a blank string clears it,
+which is how a company stops the emails. An address is checked for shape only: one `@`, something on
+each side, a dot in the domain, no blanks, at most 254 characters; anything else is a `400`.
+
+A digest lists the company's open matches it was not told about yet, best score first, at most
+twenty, and goes out at 08:10, 13:10 and 18:10 in Brasília when there is something new. Sending is
+off unless the operator switched it on; see [ADR 0023](adr/0023-match-digests-by-email-over-plain-smtp.md).
+
 ### Search profiles
 
 | Method and path | Answer |
