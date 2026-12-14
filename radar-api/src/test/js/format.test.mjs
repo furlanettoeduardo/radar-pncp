@@ -14,6 +14,7 @@ import {
   scoreBand,
   formatCnpj,
   profileTitle,
+  emailFromForm,
 } from '../../main/resources/static/js/format.js';
 
 test('a control number links to the notice on the PNCP portal', () => {
@@ -128,4 +129,16 @@ test('a CNPJ reads with its mask, numeric or alphanumeric, and anything else as 
 test('a profile is named by its first keywords, and says how many more it has', () => {
   assert.equal(profileTitle({ keywords: ['medicamentos', 'farmacia'] }), 'medicamentos, farmacia');
   assert.equal(profileTitle({ keywords: ['a', 'b', 'c', 'd', 'e'] }), 'a, b, c +2');
+});
+
+test('a notification address is trimmed, and a blank one means no emails', () => {
+  assert.equal(emailFromForm('  compras@empresa.com.br '), 'compras@empresa.com.br');
+  assert.equal(emailFromForm('   '), null);
+  assert.equal(emailFromForm(''), null);
+});
+
+test('something that cannot be an address is refused in Portuguese before it is sent', () => {
+  for (const value of ['sem-arroba', '@empresa.com.br', 'compras@', 'a@@b.com', 'com pras@x.com', 'compras@empresa']) {
+    assert.throws(() => emailFromForm(value), /e-mail/i, value);
+  }
 });

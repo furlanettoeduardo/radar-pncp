@@ -168,3 +168,19 @@ export function profileTitle(profile) {
   const shown = keywords.slice(0, 3).join(', ');
   return keywords.length > 3 ? `${shown} +${keywords.length - 3}` : shown;
 }
+
+// The same shape the API checks (EmailAddress): one @, something on each side, a dot in the
+// domain, no blanks. Checked here only to answer in Portuguese before the round trip.
+const EMAIL = /^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$/;
+
+/** The notification address typed in the console: trimmed, null when blank (no emails). */
+export function emailFromForm(value) {
+  const typed = (value ?? '').trim();
+  if (typed === '') {
+    return null;
+  }
+  if (typed.length > 254 || !EMAIL.test(typed)) {
+    throw new Error('Informe um e-mail válido, como compras@empresa.com.br.');
+  }
+  return typed;
+}

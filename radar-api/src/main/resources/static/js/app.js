@@ -4,6 +4,7 @@
 import { ApiError, call, session, signIn, signOut } from './api.js';
 import {
   deadline,
+  emailFromForm,
   formatCnpj,
   formatMoney,
   outcomeLabel,
@@ -309,6 +310,7 @@ function sidebar(profiles, currentId) {
       profiles.length < 20
         ? h('a', { class: 'button primary', href: '#/perfis/novo' }, 'Novo perfil')
         : h('p', { class: 'hint' }, 'Limite de 20 perfis atingido.'),
+      h('a', { class: 'button', href: '#/notificacoes' }, 'Notificações por e-mail'),
     ),
   );
 }
@@ -984,6 +986,140 @@ function operatorView() {
   );
 }
 
+// ---------------------------------------------------------------- notifications
+
+async function notificationsView() {
+  document.title = 'Notificações · Radar PNCP';
+  show(loading());
+  let profiles;
+  let current;
+  try {
+    [profiles, current] = await Promise.all([loadProfiles(), call('GET', '/company/notifications')]);
+  } catch (error) {
+    const shown = handle(error, () => notificationsView());
+    if (shown) show(shown);
+    return;
+  }
+
+  const error = h('p', { class: 'form-error', role: 'alert' });
+  const email = h('input', {
+    id: 'email',
+    type: 'email',
+    autocomplete: 'email',
+    maxlength: '254',
+    value: current.email ?? '',
+    'aria-describedby': 'email-hint',
+  });
+  const save = h('button', { type: 'submit', class: 'primary' }, 'Salvar');
+  const stop = current.email
+    ? h(
+        'button',
+        {
+          type: 'button',
+          class: 'danger',
+          onClick: async () => {
+            busy(stop, true);
+            try {
+              await call('PUT', '/company/notifications', { email: null });
+              announce('Pronto. A empresa não recebe mais e-mails do Radar.', 'ok', true);
+              go('#/notificacoes');
+            } catch (failed) {
+              if (failed.status === 401) {
+                handle(failed);
+                return;
+              }
+              error.textContent = failed.message;
+            } finally {
+              busy(stop, false);
+            }
+          },
+        },
+        'Parar de receber',
+      )
+    : null;
+
+  const form = h(
+    'form',
+    {
+      class: 'panel panel-body',
+      novalidate: true,
+      onSubmit: async (event) => {
+        event.preventDefault();
+        error.textContent = '';
+        let address;
+        try {
+          address = emailFromForm(email.value);
+        } catch (invalid) {
+          error.textContent = invalid.message;
+          return;
+        }
+        busy(save, true);
+        try {
+          const saved = await call('PUT', '/company/notifications', { email: address });
+          announce(
+            saved.email
+              ? `Salvo. As novas oportunidades vão para ${saved.email} às 8h10, 13h10 e 18h10.`
+              : 'Pronto. A empresa não recebe mais e-mails do Radar.',
+            'ok',
+            true,
+          );
+          go('#/notificacoes');
+        } catch (failed) {
+          if (failed.status === 401) {
+            handle(failed);
+            return;
+          }
+          error.textContent = failed.message;
+        } finally {
+          busy(save, false);
+        }
+      },
+    },
+    error,
+    h(
+      'div',
+      { class: 'field' },
+      h('label', { for: 'email' }, 'E-mail para avisos'),
+      email,
+      h(
+        'span',
+        { class: 'hint', id: 'email-hint' },
+        'Um resumo com as oportunidades novas, no máximo três vezes por dia, só quando houver alguma. Deixe em branco para não receber.',
+      ),
+    ),
+    h('div', { class: 'actions' }, save, stop),
+  );
+
+  show(
+    h(
+      'div',
+      { class: 'layout' },
+      sidebar(profiles, null),
+      h(
+        'section',
+        {},
+        h(
+          'div',
+          { class: 'page-head' },
+          h(
+            'div',
+            {},
+            h('h1', {}, 'Notificações'),
+            h(
+              'p',
+              {},
+              current.email
+                ? `Os avisos vão para ${current.email}.`
+                : 'A empresa ainda não recebe avisos por e-mail.',
+            ),
+          ),
+        ),
+        form,
+      ),
+    ),
+  );
+}
+
 // ---------------------------------------------------------------- router
 
 async function route() {
@@ -1020,7 +1156,9 @@ async function route() {
     return;
   }
   const id = parts[0] === 'perfis' && UUID.test(parts[1] ?? '') ? parts[1].toLowerCase() : null;
-  if (parts[0] === 'perfis' && parts[1] === 'novo') {
+  if (parts[0] === 'notificacoes') {
+    await notificationsView();
+  } else if (parts[0] === 'perfis' && parts[1] === 'novo') {
     await profileForm(null);
   } else if (id && parts[2] === 'editar') {
     await profileForm(id);
