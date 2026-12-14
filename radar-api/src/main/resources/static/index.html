@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Radar PNCP</title>
+    <meta name="description" content="Licitações abertas no PNCP, pontuadas contra o que a sua empresa vende." />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="console.css" />
+    <script type="module" src="js/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Pular para o conteúdo</a>
+    <header class="topbar">
+      <a class="brand" href="#/">
+        <span class="brand-mark" aria-hidden="true"></span>
+        Radar PNCP
+      </a>
+      <div class="session" id="session"></div>
+    </header>
+    <div class="status" id="status" role="status" aria-live="polite"></div>
+    <main id="main" tabindex="-1">
+      <noscript>
+        <p class="notice">O console precisa de JavaScript. A API continua disponível em /api/v1.</p>
+      </noscript>
+    </main>
+  </body>
+</html>
