@@ -45,6 +45,11 @@ public class PersistenceConfiguration {
   }
 
   @Bean
+  CompanyViews companyViews(JdbcClient jdbcClient) {
+    return new CompanyViews(jdbcClient);
+  }
+
+  @Bean
   ScoringSubjects scoringSubjects(JdbcClient jdbcClient) {
     return new JdbcScoringSubjects(jdbcClient);
   }

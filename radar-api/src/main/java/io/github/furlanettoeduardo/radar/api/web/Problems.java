@@ -1,11 +1,15 @@
 package io.github.furlanettoeduardo.radar.api.web;
 
+import io.github.furlanettoeduardo.radar.api.security.AccountConflictException;
+import io.github.furlanettoeduardo.radar.api.security.TooManyAttemptsException;
 import java.net.URI;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -53,6 +57,29 @@ public class Problems extends ResponseEntityExceptionHandler {
   @ExceptionHandler(LimitReachedException.class)
   ProblemDetail limit(LimitReachedException reached) {
     return problem(HttpStatus.CONFLICT, "limit_reached", reached.getMessage());
+  }
+
+  @ExceptionHandler(AccountConflictException.class)
+  ProblemDetail taken(AccountConflictException conflict) {
+    return problem(HttpStatus.CONFLICT, conflict.code(), conflict.getMessage());
+  }
+
+  @ExceptionHandler(AuthController.BadCredentialsException.class)
+  ProblemDetail badCredentials(AuthController.BadCredentialsException refused) {
+    return problem(HttpStatus.UNAUTHORIZED, "bad_credentials", refused.getMessage());
+  }
+
+  @ExceptionHandler(AuthController.NotAllowedException.class)
+  ProblemDetail notAllowed(AuthController.NotAllowedException refused) {
+    return problem(HttpStatus.FORBIDDEN, refused.code(), refused.getMessage());
+  }
+
+  @ExceptionHandler(TooManyAttemptsException.class)
+  ResponseEntity<ProblemDetail> tooMany(TooManyAttemptsException blocked) {
+    long seconds = Math.max(1, blocked.retryAfter().toSeconds());
+    return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+        .header(HttpHeaders.RETRY_AFTER, Long.toString(seconds))
+        .body(problem(HttpStatus.TOO_MANY_REQUESTS, "too_many_attempts", blocked.getMessage()));
   }
 
   @ExceptionHandler(MethodArgumentTypeMismatchException.class)

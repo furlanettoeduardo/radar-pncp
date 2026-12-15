@@ -35,7 +35,14 @@ spring:
 radar:
   # The operator's token, for registering companies and issuing their keys. Read from the
   # environment only; blank means nobody can, which is the safe default. See ADR 0018.
+  # It also creates operator accounts, which then sign in with a password. See ADR 0024.
   admin-token: ${RADAR_ADMIN_TOKEN:}
+  accounts:
+    # Whether a company may register itself. Off by default: opening a service to strangers is the
+    # operator's decision.
+    sign-up-enabled: ${RADAR_SIGN_UP_ENABLED:false}
+    # The session cookie travels over HTTPS only. Local compose, on plain HTTP, switches it off.
+    secure-cookie: ${RADAR_SECURE_COOKIE:true}
   matching:
     # On by default: it costs only database time, and matches that silently stop following new
     # notices and profile edits are worse. See ADR 0017.

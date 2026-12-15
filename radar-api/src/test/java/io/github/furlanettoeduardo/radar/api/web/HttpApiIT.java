@@ -432,4 +432,30 @@ class HttpApiIT {
     assertThat(call(HttpMethod.GET, "/api/v1/company/notifications", null, null).getStatusCode())
         .isEqualTo(HttpStatus.UNAUTHORIZED);
   }
+
+  @Test
+  @DisplayName("left alone, sign up is closed and the session cookie travels over HTTPS only")
+  void accountsAreSafeByDefault() throws Exception {
+    HttpHeaders headers = new HttpHeaders();
+    headers.setContentType(MediaType.APPLICATION_JSON);
+    headers.set("X-Radar-Console", "1");
+
+    ResponseEntity<String> signUp =
+        http.exchange(
+            "/api/v1/auth/sign-up", HttpMethod.POST, new HttpEntity<>("{}", headers), String.class);
+    ResponseEntity<String> operator =
+        http.exchange(
+            "/api/v1/auth/operator",
+            HttpMethod.POST,
+            new HttpEntity<>(
+                "{\"token\": \""
+                    + ADMIN
+                    + "\", \"email\": \"op@radar.com.br\", \"password\": \"uma senha boa\"}",
+                headers),
+            String.class);
+
+    assertThat(signUp.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+    assertThat(json(signUp).path("code").asText()).isEqualTo("sign_up_closed");
+    assertThat(operator.getHeaders().getFirst(HttpHeaders.SET_COOKIE)).contains("; Secure;");
+  }
 }
