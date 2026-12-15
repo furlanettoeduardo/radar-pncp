@@ -444,7 +444,13 @@ Locally, `docker compose` runs Mailpit, which keeps every message instead of del
 
 | Property | Value | Status | Why |
 | --- | --- | --- | --- |
-| `admin-token` | `${RADAR_ADMIN_TOKEN:}` | **Secret, blank by default** | The operator's token for registering companies and issuing keys. Blank means nobody can, which is the safe default. Compared in constant time. |
+| `admin-token` | `${RADAR_ADMIN_TOKEN:}` | **Secret, blank by default** | The operator's token: registers companies, issues keys and creates operator accounts. Blank means it does none of it, which is the safe default. Compared in constant time. |
+| `accounts.sign-up-enabled` | **`false`** | **Load-bearing default** | Whether companies register themselves. Emails are not verified yet, so it stays off on the internet ([ADR 0024](adr/0024-accounts-with-a-password-and-a-session-cookie.md)). Local compose switches it on. |
+| `accounts.secure-cookie` | **`true`** | **Load-bearing default** | The session cookie travels over HTTPS only. Local compose, on plain HTTP, switches it off. |
+| session length | 30 days | **Judgement** | From sign in, not extended by use. |
+| sign ins | 5 in 15 minutes per email and address, 50 per email, 20 a minute per address | **Judgement** | Enough for a typo, useless for guessing, and no way for a stranger to lock an owner out with five guesses. In memory, for one instance. |
+| sign ups | 5 an hour per address, 30 for everyone | **Judgement** | Far above a pilot's demand, far below a flood. |
+| password hash | PBKDF2-HMAC-SHA512, 210,000 | **Measured** | OWASP's cost, and half the time of SHA-256 under this image's flags. |
 | match page size | 1 to 100, default 20 | **Reasoned** | A profile has a few hundred matches at most; offset paging is not a cost at that size. |
 
 ## Memory, measured with the listener live
@@ -700,6 +706,25 @@ budget keeps, to be safe.
 
 **Both JVMs, worst case: 358.7 MiB**, stage 11's 340.9 with radar-api's 130.6 replaced by 148.4, the
 highest reading here, against the 400 MiB ceiling.
+
+### Stage 13: accounts, measured as an A/B
+
+radar-api only, on 2026-12-15, stage 12's image against stage 13's: the same load as before plus
+three sign ins before each of eight readings (stage 12 has no such endpoint and refuses them),
+notifications on, a matching run inside each window.
+
+| radar-api | Median | Range |
+| --- | --- | --- |
+| stage 12 | 138.1 MiB | 129.9 to 138.6 |
+| stage 13 | 137.7 MiB | 133.2 to 141.7 |
+
+The medians say nothing and the highest readings say **about 3 MiB**. NMT was not run for a
+difference this size.
+
+**radar-ingestion read 237 MiB** in the same session, under an hour and a half after a restart and
+with real discovery running, against stage 11's 210.3 after its measured day. This stage does not
+touch it, so stage 11's figure was not the worst case. **Both JVMs, worst case: 378.7 MiB** of 400,
+and the next stage that adds load to ingestion starts from that number.
 
 ## Scoring — the domain
 

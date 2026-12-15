@@ -38,6 +38,10 @@ built-in runner, `node --test`, which needs no package; CI runs it next to `mvn 
 
 ### A key that only this page can read
 
+> Superseded for people by [ADR 0024](0024-accounts-with-a-password-and-a-session-cookie.md): they
+> sign in with a password and carry a cookie. A key is kept in the tab only when an operator opens a
+> company's console with it.
+
 The company's key, or the operator's token, is typed in and kept in the tab's `sessionStorage`:
 it is gone when the tab closes, and other tabs and sites cannot read it. Whatever script runs in
 the page can, so every response carries a policy that lets the page run only its own scripts and

@@ -95,9 +95,10 @@ token:
 RADAR_ADMIN_TOKEN=<32 or more characters> RADAR_DISCOVERY_CRON="0 */10 * * * *" RADAR_ENRICHMENT_CRON="0 */5 * * * *" RADAR_MATCHING_CRON="30 */5 * * * *" docker compose up
 ```
 
-Then open <http://localhost:8080/>, sign in as **Operador** with that token, register a company,
-and open its console from the key it is given: create a profile, and its matches appear after the
-next matching run, each with the breakdown of its score. Everything the console does is also in
+Then open <http://localhost:8080/> and choose **Criar conta da empresa**: an email and a password, and
+the company is in. Create a profile, and its matches appear after the next matching run, each with
+the breakdown of its score. The token is for the operator, who uses it once, under **Primeiro acesso
+do operador**. Everything the console does is also in
 the API ([docs/api.md](docs/api.md)).
 
 Only `health` and `info` are exposed. Any other actuator endpoint returns 404 by design, and a
