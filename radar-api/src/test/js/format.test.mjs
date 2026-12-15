@@ -15,6 +15,8 @@ import {
   formatCnpj,
   profileTitle,
   emailFromForm,
+  credentialsFromForm,
+  companyFromForm,
 } from '../../main/resources/static/js/format.js';
 
 test('a control number links to the notice on the PNCP portal', () => {
@@ -106,7 +108,12 @@ test('a profile form the API would refuse is refused here first, in words the us
 });
 
 test('a problem from the API becomes a sentence, without guessing beyond what it said', () => {
-  assert.match(problemMessage(401, { code: 'unauthorized' }), /chave/i);
+  assert.match(problemMessage(401, { code: 'unauthorized' }), /entre novamente/i);
+  assert.match(problemMessage(401, { code: 'bad_credentials' }), /não conferem/i);
+  assert.match(problemMessage(409, { code: 'email_taken' }), /e-mail/i);
+  assert.match(problemMessage(409, { code: 'cnpj_taken' }), /CNPJ/);
+  assert.match(problemMessage(429, { code: 'too_many_attempts' }), /15 minutos/);
+  assert.match(problemMessage(403, { code: 'sign_up_closed' }), /fechado/i);
   assert.match(problemMessage(409, { code: 'limit_reached' }), /20 perfis/);
   assert.match(problemMessage(409, { code: 'conflict' }), /CNPJ/);
   assert.match(problemMessage(400, { code: 'invalid_request', detail: 'bad cnae' }), /bad cnae/);
@@ -141,4 +148,32 @@ test('something that cannot be an address is refused in Portuguese before it is 
   for (const value of ['sem-arroba', '@empresa.com.br', 'compras@', 'a@@b.com', 'com pras@x.com', 'compras@empresa']) {
     assert.throws(() => emailFromForm(value), /e-mail/i, value);
   }
+});
+
+test('signing in asks for both fields and leaves judging the password to the server', () => {
+  assert.deepEqual(credentialsFromForm({ email: ' a@empresa.com.br ', password: 'curta' }), {
+    email: 'a@empresa.com.br',
+    password: 'curta',
+  });
+  assert.throws(() => credentialsFromForm({ email: '', password: 'uma senha' }), /e-mail/i);
+  assert.throws(() => credentialsFromForm({ email: 'a@empresa.com.br', password: '' }), /senha/i);
+});
+
+test('a new password must be long enough, and its spaces are part of it', () => {
+  const fresh = (password) => credentialsFromForm({ email: 'a@empresa.com.br', password }, true);
+  assert.throws(() => fresh('1234567'), /8/);
+  assert.throws(() => fresh('x'.repeat(129)), /128/);
+  assert.equal(fresh(' com espaco ').password, ' com espaco ');
+});
+
+test('a company needs a CNPJ, a CNAE and a state, each named when it is missing', () => {
+  const company = { cnpj: ' 11.222.333/0001-81 ', primaryCnae: ' 6201-5/01 ', state: 'SP' };
+  assert.deepEqual(companyFromForm(company), {
+    cnpj: '11.222.333/0001-81',
+    primaryCnae: '6201-5/01',
+    state: 'SP',
+  });
+  assert.throws(() => companyFromForm({ ...company, cnpj: '123' }), /CNPJ/);
+  assert.throws(() => companyFromForm({ ...company, primaryCnae: '' }), /CNAE/);
+  assert.throws(() => companyFromForm({ ...company, state: '' }), /UF/);
 });

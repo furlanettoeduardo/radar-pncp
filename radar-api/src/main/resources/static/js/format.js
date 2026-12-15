@@ -132,7 +132,17 @@ export function problemMessage(status, problem) {
   }
   switch (code) {
     case 'unauthorized':
-      return 'Chave inválida, revogada ou ausente. Entre novamente com uma chave válida.';
+      return 'Acesso inválido ou expirado. Entre novamente.';
+    case 'bad_credentials':
+      return 'Os dados de acesso não conferem. Verifique e tente de novo.';
+    case 'too_many_attempts':
+      return 'Muitas tentativas seguidas. Aguarde até 15 minutos e tente de novo.';
+    case 'email_taken':
+      return 'Esse e-mail já tem uma conta. Entre com ele ou use outro.';
+    case 'cnpj_taken':
+      return 'Esse CNPJ já está cadastrado. Se a empresa é sua, entre com a conta dela ou peça uma chave a quem opera o Radar.';
+    case 'sign_up_closed':
+      return 'O cadastro está fechado neste servidor. Fale com quem opera o Radar.';
     case 'not_found':
       return 'Não encontrado. Pode ter sido excluído.';
     case 'limit_reached':
@@ -183,4 +193,47 @@ export function emailFromForm(value) {
     throw new Error('Informe um e-mail válido, como compras@empresa.com.br.');
   }
   return typed;
+}
+
+const PASSWORD_MIN = 8;
+const PASSWORD_MAX = 128;
+
+/**
+ * An email and a password, as typed. Only a new password is held to the rules: an existing one is
+ * right or wrong, and the server says which.
+ */
+export function credentialsFromForm({ email, password }, isNew = false) {
+  const address = emailFromForm(email);
+  if (!address) {
+    throw new Error('Informe o e-mail.');
+  }
+  if (!password) {
+    throw new Error('Informe a senha.');
+  }
+  if (isNew && password.length < PASSWORD_MIN) {
+    throw new Error(`A senha precisa ter pelo menos ${PASSWORD_MIN} caracteres.`);
+  }
+  if (isNew && password.length > PASSWORD_MAX) {
+    throw new Error(`A senha pode ter no máximo ${PASSWORD_MAX} caracteres.`);
+  }
+  return { email: address, password };
+}
+
+/** What identifies a company when it signs up. Checked for presence and length; the API decides. */
+export function companyFromForm({ cnpj, primaryCnae, state }) {
+  const company = {
+    cnpj: (cnpj ?? '').trim(),
+    primaryCnae: (primaryCnae ?? '').trim(),
+    state: state ?? '',
+  };
+  if (company.cnpj.replace(/[^0-9a-z]/gi, '').length !== 14) {
+    throw new Error('Informe o CNPJ completo, com 14 caracteres.');
+  }
+  if (company.primaryCnae.replace(/\D/g, '').length < 2) {
+    throw new Error('Informe o CNAE principal, como 6201-5/01.');
+  }
+  if (!company.state) {
+    throw new Error('Escolha a UF da empresa.');
+  }
+  return company;
 }
