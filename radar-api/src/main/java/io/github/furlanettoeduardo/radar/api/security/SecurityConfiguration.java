@@ -1,5 +1,6 @@
 package io.github.furlanettoeduardo.radar.api.security;
 
+import io.github.furlanettoeduardo.radar.domain.port.CompanyRepository;
 import java.time.Clock;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -7,10 +8,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Wires API key authentication and the browser hardening headers. See {@link ApiKeyFilter}, {@link
- * SecurityHeadersFilter}, ADR 0018 and ADR 0021.
+ * Wires keys, accounts and the browser hardening headers. See {@link ApiKeyFilter}, {@link
+ * AccountService}, {@link SecurityHeadersFilter}, and ADRs 0018, 0021 and 0024.
  */
 @Configuration(proxyBeanMethods = false)
 public class SecurityConfiguration {
@@ -21,10 +24,29 @@ public class SecurityConfiguration {
   }
 
   @Bean
+  OperatorToken operatorToken(@Value("${radar.admin-token:}") String adminToken) {
+    return new OperatorToken(adminToken);
+  }
+
+  @Bean
+  AccountService accountService(
+      JdbcClient jdbcClient,
+      CompanyRepository companies,
+      PlatformTransactionManager transactions,
+      Clock clock) {
+    return new AccountService(
+        new JdbcAccounts(jdbcClient),
+        companies,
+        PasswordHasher.standard(),
+        new TransactionTemplate(transactions),
+        clock);
+  }
+
+  @Bean
   FilterRegistrationBean<ApiKeyFilter> apiKeyFilter(
-      JdbcApiKeys keys, @Value("${radar.admin-token:}") String adminToken) {
+      JdbcApiKeys keys, AccountService accounts, OperatorToken operator) {
     FilterRegistrationBean<ApiKeyFilter> registration =
-        new FilterRegistrationBean<>(new ApiKeyFilter(keys, adminToken));
+        new FilterRegistrationBean<>(new ApiKeyFilter(keys, accounts, operator));
     registration.addUrlPatterns("/api/*");
     return registration;
   }

@@ -43,6 +43,10 @@ services:
       # The operator token for /api/v1/admin/, at least 32 characters. Blank, the default, means no
       # one can register companies; set it to try the API locally. See docs/api.md.
       RADAR_ADMIN_TOKEN: ${RADAR_ADMIN_TOKEN:-}
+      # Companies register themselves at http://localhost:8080, and the session cookie travels on
+      # plain HTTP, which is only right on this machine. See ADR 0024.
+      RADAR_SIGN_UP_ENABLED: ${RADAR_SIGN_UP_ENABLED:-true}
+      RADAR_SECURE_COOKIE: ${RADAR_SECURE_COOKIE:-false}
       RADAR_MATCHING_CRON: ${RADAR_MATCHING_CRON:-0 57 * * * *}
       # Match digests by email, off by default. Locally they go to Mailpit below, whose inbox is
       # at http://localhost:8025: RADAR_NOTIFICATIONS_ENABLED=true docker compose up. For Resend,

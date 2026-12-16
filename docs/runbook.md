@@ -268,9 +268,16 @@ A company that wants no more email clears its address in the console's Notifica√
 The reference is [api.md](api.md); the design is in
 [ADR 0018](adr/0018-a-rest-api-with-api-keys-and-no-graphql.md).
 
+### Operators and their passwords
+
+On the sign in page, **Primeiro acesso do operador** asks for `RADAR_ADMIN_TOKEN` once and creates an
+operator account, which then signs in with its email and password. The same form with the same email
+replaces a forgotten password.
+
 ### Onboarding a company
 
-With the operator token from `RADAR_ADMIN_TOKEN`:
+A company can register itself when `RADAR_SIGN_UP_ENABLED=true`. Otherwise, or for one that will
+use the API, an operator registers it in the console, or with the token:
 
 ```bash
 curl -X POST https://<host>/api/v1/admin/companies \
@@ -281,6 +288,12 @@ curl -X POST https://<host>/api/v1/admin/companies \
 The answer carries the company's key, `rk_‚Ä¶`, **once**. Hand it over by a channel the company
 trusts; it cannot be shown again, only replaced.
 
+### A company that forgot its password
+
+Issue it a new key from the list of companies in the operator's console, or as below. With the key,
+**Tenho uma chave de API ou esqueci a senha** on the sign in page sets a new password. Issuing a key
+revokes the one the company's programs use.
+
 ### A leaked or lost key
 
 `POST /api/v1/admin/companies/{id}/api-keys` with the operator token issues a new key and revokes the
@@ -288,8 +301,15 @@ old one at once. There is no way to recover a key, by design: only its hash is s
 
 ### A leaked operator token
 
-Change `RADAR_ADMIN_TOKEN` and restart `radar-api`. Company keys are unaffected. With the variable
-blank, nobody can register companies, which is the safe state to fall back to.
+Change `RADAR_ADMIN_TOKEN` and restart `radar-api`, then **look for operators nobody knows**: the token
+creates accounts, and those outlive it. Company keys are unaffected. With the variable blank, the
+token opens nothing, which is the safe state to fall back to.
+
+```sql
+SELECT id, email, created_at FROM account WHERE role = 'OPERATOR' ORDER BY created_at;
+-- Deleting the account ends its sessions with it.
+DELETE FROM account WHERE id = :id AND role = 'OPERATOR';
+```
 
 ```sql
 -- Keys per company, live and revoked.

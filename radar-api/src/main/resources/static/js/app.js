@@ -1,7 +1,9 @@
 // The web console: a hash router and one function per screen. Every value from the API is set as
 // text, never as markup, and every handler is attached here: the page's policy allows no inline
 // script (see SecurityHeadersFilter).
-import { ApiError, call, session, signIn, signOut } from './api.js';
+import { companyLoginView, operatorSetupView, signInView, signUpView } from './accounts.js';
+import { ApiError, call, offers, openWithKey, restore, session, signOut } from './api.js';
+import { busy, h } from './dom.js';
 import {
   deadline,
   emailFromForm,
@@ -32,35 +34,7 @@ const sessionBox = document.getElementById('session');
 /** What the console remembers between screens; cleared on sign out. */
 const state = { company: null, profiles: null, flash: null };
 
-// ---------------------------------------------------------------- DOM helpers
-
-/** Builds an element. Strings become text nodes, so nothing from the API is ever parsed. */
-function h(tag, props = {}, ...children) {
-  const element = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (value === null || value === undefined || value === false) {
-      continue;
-    }
-    if (key.startsWith('on') && typeof value === 'function') {
-      element.addEventListener(key.slice(2).toLowerCase(), value);
-    } else if (key === 'class') {
-      element.className = value;
-    } else if (key === 'value') {
-      element.value = value;
-    } else if (key === 'checked') {
-      element.checked = Boolean(value);
-    } else {
-      element.setAttribute(key, value === true ? '' : String(value));
-    }
-  }
-  for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) {
-      continue;
-    }
-    element.append(child instanceof Node ? child : document.createTextNode(String(child)));
-  }
-  return element;
-}
+// ---------------------------------------------------------------- page helpers
 
 function show(...nodes) {
   main.replaceChildren(...nodes);
@@ -103,10 +77,10 @@ function failure(error, retry) {
   );
 }
 
-/** A 401 means the key stopped being good: back to the sign in, saying why. */
+/** A 401 means the session is over: back to the sign in, saying why. */
 function handle(error, retry) {
   if (error instanceof ApiError && error.status === 401) {
-    endSession(error.message);
+    leave(error.message); // call() already forgot the session the 401 was about
     return null;
   }
   if (!(error instanceof ApiError)) {
@@ -115,17 +89,12 @@ function handle(error, retry) {
   return failure(error instanceof ApiError ? error : new ApiError(500, null), retry);
 }
 
-function endSession(message) {
-  signOut();
+/** Drops what this screen knew. Under a borrowed key there may still be an operator to return to. */
+function leave(message) {
   state.company = null;
   state.profiles = null;
   state.flash = message ?? null;
-  go('#/entrar');
-}
-
-function busy(button, isBusy) {
-  button.disabled = isBusy;
-  button.setAttribute('aria-busy', String(isBusy));
+  go(session() ? '#/' : '#/entrar');
 }
 
 // ---------------------------------------------------------------- session header
@@ -136,9 +105,25 @@ async function renderSession() {
     sessionBox.replaceChildren();
     return;
   }
-  const leave = h('button', { type: 'button', onClick: () => endSession() }, 'Sair');
+  const exit = h(
+    'button',
+    {
+      type: 'button',
+      onClick: async () => {
+        busy(exit, true);
+        try {
+          await signOut();
+          leave();
+        } catch (error) {
+          announce(error.message, 'error');
+          busy(exit, false);
+        }
+      },
+    },
+    current.token ? 'Fechar esta empresa' : 'Sair',
+  );
   if (current.kind === 'operator') {
-    sessionBox.replaceChildren(h('span', { class: 'who' }, 'Operador'), leave);
+    sessionBox.replaceChildren(h('span', { class: 'who' }, `Operador · ${current.email}`), exit);
     return;
   }
   if (!state.company) {
@@ -154,112 +139,10 @@ async function renderSession() {
     h(
       'span',
       { class: 'who', title: `CNAE ${company.primaryCnae} · ${company.state}` },
-      `CNPJ ${formatCnpj(company.cnpj)} · ${company.state}`,
+      [`CNPJ ${formatCnpj(company.cnpj)}`, current.email].filter(Boolean).join(' · '),
     ),
-    leave,
+    exit,
   );
-}
-
-// ---------------------------------------------------------------- sign in
-
-function signInView() {
-  document.title = 'Entrar · Radar PNCP';
-  let kind = 'company';
-  const error = h('p', { class: 'form-error', role: 'alert' }, state.flash ?? '');
-  state.flash = null;
-  const tokenInput = h('input', {
-    id: 'token',
-    type: 'password',
-    autocomplete: 'off',
-    spellcheck: 'false',
-    required: true,
-  });
-  const tokenLabel = h('label', { for: 'token' }, 'Chave de API da empresa');
-  const tokenHint = h('span', { class: 'hint', id: 'token-hint' }, 'Começa com rk_. Quem opera o Radar entrega a chave ao cadastrar a empresa.');
-  tokenInput.setAttribute('aria-describedby', 'token-hint');
-  const submit = h('button', { type: 'submit', class: 'primary' }, 'Entrar');
-
-  const tabs = ['company', 'operator'].map((value) =>
-    h(
-      'button',
-      {
-        type: 'button',
-        role: 'tab',
-        'aria-selected': String(value === kind),
-        onClick: () => {
-          kind = value;
-          for (const tab of tabs) {
-            tab.setAttribute('aria-selected', String(tab === tabs[value === 'company' ? 0 : 1]));
-          }
-          tokenLabel.textContent = value === 'company' ? 'Chave de API da empresa' : 'Token do operador';
-          tokenHint.textContent =
-            value === 'company'
-              ? 'Começa com rk_. Quem opera o Radar entrega a chave ao cadastrar a empresa.'
-              : 'O valor de RADAR_ADMIN_TOKEN no servidor. Serve só para cadastrar empresas e emitir chaves.';
-          tokenInput.focus();
-        },
-      },
-      value === 'company' ? 'Empresa' : 'Operador',
-    ),
-  );
-
-  const form = h(
-    'form',
-    {
-      class: 'panel panel-body',
-      novalidate: true,
-      onSubmit: async (event) => {
-        event.preventDefault();
-        error.textContent = '';
-        const token = tokenInput.value.trim();
-        if (!token) {
-          error.textContent = 'Informe a chave para entrar.';
-          tokenInput.focus();
-          return;
-        }
-        signIn(kind, token);
-        if (kind === 'operator') {
-          go('#/operador');
-          return;
-        }
-        busy(submit, true);
-        try {
-          state.company = await call('GET', '/company');
-          go('#/');
-        } catch (failed) {
-          signOut();
-          error.textContent = failed.message;
-          tokenInput.focus();
-        } finally {
-          busy(submit, false);
-        }
-      },
-    },
-    h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Tipo de acesso' }, tabs),
-    error,
-    h('div', { class: 'field' }, tokenLabel, tokenInput, tokenHint),
-    h('div', { class: 'actions' }, submit),
-  );
-
-  show(
-    h(
-      'section',
-      { class: 'signin' },
-      h('h1', {}, 'Entrar no Radar PNCP'),
-      h(
-        'p',
-        { class: 'lede' },
-        'Licitações abertas no PNCP, pontuadas contra o que a sua empresa vende.',
-      ),
-      form,
-      h(
-        'p',
-        { class: 'hint' },
-        'A chave fica só nesta aba e é apagada quando você a fecha.',
-      ),
-    ),
-  );
-  tokenInput.focus();
 }
 
 // ---------------------------------------------------------------- company: layout and profiles
@@ -867,7 +750,7 @@ function keyReveal(title, key) {
         {
           type: 'button',
           onClick: () => {
-            signIn('company', key);
+            openWithKey(key);
             state.company = null;
             state.profiles = null;
             go('#/');
@@ -910,9 +793,10 @@ function operatorView() {
           });
           registerForm.reset();
           registerResult.replaceChildren(
-            h('p', { class: 'muted' }, `Empresa ${formatCnpj(created.cnpj)} cadastrada. Identificador: ${created.id}`),
+            h('p', { class: 'muted' }, `Empresa ${formatCnpj(created.cnpj)} cadastrada.`),
             keyReveal('Chave de API emitida.', created.apiKey),
           );
+          loadCompanies();
         } catch (failed) {
           if (failed.status === 401) {
             handle(failed);
@@ -935,54 +819,91 @@ function operatorView() {
     registerResult,
   );
 
-  const rotateResult = h('div');
-  const rotateError = h('p', { class: 'form-error', role: 'alert' });
-  const companyId = h('input', { id: 'company-id', type: 'text', autocomplete: 'off', spellcheck: 'false', required: true });
-  const rotate = h('button', { type: 'submit' }, 'Emitir nova chave');
-  const rotateForm = h(
-    'form',
-    {
-      class: 'panel panel-body',
-      novalidate: true,
-      onSubmit: async (event) => {
-        event.preventDefault();
-        rotateError.textContent = '';
-        rotateResult.replaceChildren();
-        const id = companyId.value.trim();
-        if (!UUID.test(id)) {
-          rotateError.textContent = 'Informe o identificador da empresa (UUID), mostrado no cadastro.';
-          return;
-        }
-        busy(rotate, true);
-        try {
-          const issued = await call('POST', `/admin/companies/${encodeURIComponent(id)}/api-keys`);
-          rotateResult.replaceChildren(keyReveal('Nova chave emitida; a anterior foi revogada.', issued.apiKey));
-        } catch (failed) {
-          if (failed.status === 401) {
-            handle(failed);
-            return;
-          }
-          rotateError.textContent = failed.message;
-        } finally {
-          busy(rotate, false);
-        }
-      },
-    },
-    h('h2', {}, 'Trocar a chave de uma empresa'),
-    h('p', { class: 'muted' }, 'Para uma chave perdida ou vazada. A chave atual para de funcionar na hora.'),
-    rotateError,
-    h('div', { class: 'field' }, h('label', { for: 'company-id' }, 'Identificador da empresa'), companyId),
-    h('div', { class: 'actions' }, rotate),
-    rotateResult,
-  );
+  const list = h('div', { class: 'panel panel-body' });
+  const loadCompanies = async (offset = 0) => {
+    list.replaceChildren(h('h2', {}, 'Empresas cadastradas'), loading());
+    try {
+      const page = await call('GET', `/admin/companies?limit=${PAGE_SIZE}&offset=${offset}`);
+      list.replaceChildren(...companyList(page, loadCompanies));
+    } catch (failed) {
+      const shown = handle(failed, () => loadCompanies(offset));
+      if (shown) list.replaceChildren(h('h2', {}, 'Empresas cadastradas'), shown);
+    }
+  };
 
   show(
     h(
       'section',
       {},
-      h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Operação'), h('p', {}, 'Cadastre empresas e entregue as chaves de acesso.'))),
-      h('div', { class: 'two-col' }, registerForm, rotateForm),
+      h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Operação'), h('p', {}, 'Acompanhe quem se cadastrou e cadastre empresas que vão usar a API.'))),
+      h('div', { class: 'two-col' }, list, registerForm),
     ),
+  );
+  return loadCompanies();
+}
+
+/** The registered companies, each with the button that replaces its key. */
+function companyList({ data, meta }, load) {
+  const last = meta.offset + data.length;
+  return [
+    h('h2', {}, `Empresas cadastradas (${meta.total})`),
+    data.length === 0
+      ? h('p', { class: 'muted' }, 'Nenhuma empresa ainda.')
+      : h('ul', { class: 'companies' }, data.map(companyItem)),
+    meta.total > meta.limit
+      ? h(
+          'div',
+          { class: 'pager' },
+          h('button', { type: 'button', disabled: meta.offset === 0, onClick: () => load(Math.max(0, meta.offset - meta.limit)) }, 'Anteriores'),
+          h('span', { class: 'muted' }, `${meta.offset + 1} a ${last} de ${meta.total}`),
+          h('button', { type: 'button', disabled: last >= meta.total, onClick: () => load(meta.offset + meta.limit) }, 'Próximas'),
+        )
+      : null,
+  ].filter(Boolean);
+}
+
+function companyItem(company) {
+  const result = h('div');
+  const error = h('p', { class: 'form-error', role: 'alert' });
+  const issue = h(
+    'button',
+    {
+      type: 'button',
+      onClick: async () => {
+        if (issue.dataset.armed !== 'true') {
+          issue.dataset.armed = 'true';
+          issue.textContent = 'Confirmar: a chave atual para de funcionar';
+          return;
+        }
+        error.textContent = '';
+        busy(issue, true);
+        try {
+          const issued = await call('POST', `/admin/companies/${encodeURIComponent(company.id)}/api-keys`);
+          result.replaceChildren(keyReveal('Nova chave emitida.', issued.apiKey));
+        } catch (failed) {
+          if (failed.status === 401) {
+            handle(failed);
+            return;
+          }
+          error.textContent = failed.message;
+        } finally {
+          busy(issue, false);
+          issue.dataset.armed = 'false';
+          issue.textContent = 'Emitir nova chave';
+        }
+      },
+    },
+    'Emitir nova chave',
+  );
+  return h(
+    'li',
+    {},
+    h('strong', {}, formatCnpj(company.cnpj)),
+    h('span', { class: 'muted' }, `CNAE ${company.primaryCnae} · ${company.state}`),
+    h('span', { class: 'muted' }, company.logins.length ? company.logins.join(', ') : 'Sem login: só usa a chave de API'),
+    issue,
+    error,
+    result,
   );
 }
 
@@ -1007,7 +928,8 @@ async function notificationsView() {
     type: 'email',
     autocomplete: 'email',
     maxlength: '254',
-    value: current.email ?? '',
+    // The address one signs in with is the likely answer, offered and not yet saved.
+    value: current.email ?? session()?.email ?? '',
     'aria-describedby': 'email-hint',
   });
   const save = h('button', { type: 'submit', class: 'primary' }, 'Salvar');
@@ -1129,12 +1051,20 @@ async function route() {
   const parts = path.split('/').filter(Boolean);
   const current = session();
 
-  if (!current || parts[0] === 'entrar') {
-    if (current && parts[0] === 'entrar') {
-      signOut();
-    }
+  if (!current) {
     await renderSession();
-    signInView();
+    const context = { show, flash: state.flash, done: () => go('#/') };
+    state.flash = null;
+    const [screen, step] = parts;
+    if (screen === 'criar-conta' && offers.signUp) {
+      signUpView(context, STATES);
+    } else if (screen === 'criar-login') {
+      companyLoginView(context);
+    } else if (screen === 'operador' && step === 'criar' && offers.operatorSetup) {
+      operatorSetupView(context);
+    } else {
+      signInView(context);
+    }
     return;
   }
   await renderSession();
@@ -1143,15 +1073,15 @@ async function route() {
   }
 
   if (current.kind === 'operator') {
-    if (parts[0] !== 'operador') {
+    if (hash !== '#/operador') {
       location.replace('#/operador');
       return;
     }
-    operatorView();
+    await operatorView();
     return;
   }
 
-  if (parts[0] === 'operador') {
+  if (['operador', 'entrar', 'criar-conta', 'criar-login'].includes(parts[0])) {
     location.replace('#/');
     return;
   }
@@ -1185,4 +1115,16 @@ window.addEventListener('hashchange', () => {
   route();
 });
 
-route();
+/** Finds out who is signed in, then draws the first screen. */
+async function start() {
+  show(loading());
+  try {
+    await restore();
+  } catch (error) {
+    show(failure(error, start));
+    return;
+  }
+  route();
+}
+
+start();

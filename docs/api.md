@@ -2,28 +2,66 @@
 
 `radar-api`, port 8080. A web console for companies and the operator is served at `/` on the same
 port ([ADR 0021](adr/0021-a-web-console-served-by-radar-api.md)); it uses exactly the endpoints
-below. Every path below is under `/api/v1` and needs
-`Authorization: Bearer <token>`. Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
+below. Every path below is under `/api/v1`. A program sends
+`Authorization: Bearer <token>`; a browser signs in and carries a session cookie instead
+([Signing in](#signing-in)). Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
 problem document (`application/problem+json`) with a stable `code`. The design is in
 [ADR 0018](adr/0018-a-rest-api-with-api-keys-and-no-graphql.md).
 
 | Code | Status | When |
 | --- | --- | --- |
-| `unauthorized` | 401 | No token, a wrong one, or a revoked one. The same answer for all three. |
+| `unauthorized` | 401 | No token or session, or a wrong, revoked or expired one. The same answer for all. |
+| `bad_credentials` | 401 | Signing in with a wrong password or an unknown email: the same answer for both. |
+| `not_from_console` | 403 | A session tried to change something without `X-Radar-Console`. |
+| `key_required` | 403 | Setting a company's login with a session; only its key can. |
+| `sign_up_closed` | 403 | Companies cannot register themselves on this server. |
 | `invalid_request` | 400 | The domain refused the input; `detail` says why. |
 | `not_found` | 404 | Missing, or another company's. The same answer for both. |
-| `conflict` | 409 | A CNPJ that is already registered. |
+| `conflict` | 409 | The operator registered a CNPJ that already exists. |
+| `cnpj_taken`, `email_taken` | 409 | A sign up, or a new login, with a CNPJ or an email that is already in use. |
 | `limit_reached` | 409 | A company already has 20 profiles. |
+| `length_required` | 411 | A request under `/auth/` without a declared length. |
 | `too_large` | 413 | A request body over 64 KiB. |
+| `too_many_attempts` | 429 | Too many sign ins or sign ups. `Retry-After` says how long to wait. |
 | `internal_error` | 500 | Anything else. Nothing about the inside of the service is shown. |
 
 Every answer under `/api/` is `Cache-Control: no-store`, and every response, the console's files
 included, carries a content security policy that lets a page run only this origin's scripts.
 
+## Signing in
+
+For people, in a browser; the design is in
+[ADR 0024](adr/0024-accounts-with-a-password-and-a-session-cookie.md). These need no credentials.
+Signing in sets the cookie `radar_session` (`HttpOnly`, `SameSite=Strict`, 30 days), which then
+stands for the account on every endpoint it may use. A request that changes something with a session,
+and every `POST` here, must carry the header `X-Radar-Console`, with any value.
+
+| Endpoint | Body | Answer |
+| --- | --- | --- |
+| `GET /auth/session` | | `{ "session": { "kind", "email" } or null, "signUp", "operatorSetup" }` |
+| `POST /auth/login` | `email`, `password` | `200` and the session |
+| `POST /auth/sign-up` | `cnpj`, `primaryCnae`, `state`, `email`, `password` | `201`, the company registered and signed in |
+| `POST /auth/operator` | `token`, `email`, `password` | `201`, an operator created or given a new password |
+| `POST /auth/logout` | | `204`, the session ended on the server |
+
+`kind` is `company` or `operator`. A new password has 8 to 128 characters.
+
 ## Operator endpoints
 
-Under `/api/v1/admin/`, authenticated with the token in `RADAR_ADMIN_TOKEN`: at least 32
-characters, or blank, which means no one is an operator. A company key is never accepted here.
+Under `/api/v1/admin/`, for an operator's session or the token in `RADAR_ADMIN_TOKEN`: at least 32
+characters, or blank, which means there is no token. A company's key or session is never accepted
+here.
+
+### `GET /admin/companies`
+
+The registered companies by CNPJ, with the emails that sign in for each. `limit` (1 to 100, default
+50) and `offset`.
+
+```json
+{ "data": [{ "id": "…", "cnpj": "11222333000181", "primaryCnae": "6201-5/01", "state": "SP",
+             "logins": ["compras@empresa.com.br"] }],
+  "meta": { "total": 1, "limit": 50, "offset": 0 } }
+```
 
 ### `POST /admin/companies`
 
@@ -49,7 +87,12 @@ Issues a new key for the company and revokes the one it had. `201 Created`:
 
 ## Company endpoints
 
-Authenticated with the company's own key. Everything is scoped to the calling company.
+Authenticated with the company's own key or session. Everything is scoped to the calling company.
+
+### `PUT /company/login`
+
+With the key only: sets the company's login, `{ "email", "password" }`, replacing the one it had and
+ending its sessions.
 
 ### `GET /company`
 
